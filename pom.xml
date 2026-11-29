@@ -41,7 +41,7 @@
     <caffeine.version>3.3.1</caffeine.version>
     <hikari-cp.version>7.1.0</hikari-cp.version>
     <jooq.version>3.21.10</jooq.version>
-    <postgres.version>42.7.14</postgres.version>
+    <postgres.version>42.7.15</postgres.version>
     <postgres.image>postgres:16-alpine</postgres.image>
     <lombok.version>1.18.48</lombok.version>
 
@@ -58,7 +58,7 @@
     <maven-compiler-plugin.version>3.16.0</maven-compiler-plugin.version>
     <maven-surefire-plugin.version>3.6.1</maven-surefire-plugin.version>
     <maven-release-plugin.version>3.3.1</maven-release-plugin.version>
-    <versions-maven-plugin.version>2.25.2</versions-maven-plugin.version>
+    <versions-maven-plugin.version>2.25.3</versions-maven-plugin.version>
     <exec-maven-plugin.version>3.7.0</exec-maven-plugin.version>
     <maven-resources-plugin.version>3.5.0</maven-resources-plugin.version>
     <copy-rename-maven-plugin.version>1.0.1</copy-rename-maven-plugin.version>

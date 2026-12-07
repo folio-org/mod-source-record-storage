@@ -23,7 +23,7 @@ import java.util.HashMap;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import org.apache.http.HttpStatus;
+import org.folio.HttpStatus;
 import org.folio.SharedPostgresContainer;
 import org.folio.TestUtil;
 import org.folio.dao.PostgresClientFactory;

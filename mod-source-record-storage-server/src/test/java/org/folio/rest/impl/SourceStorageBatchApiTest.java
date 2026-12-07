@@ -25,7 +25,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
-import org.apache.http.HttpStatus;
+import org.folio.HttpStatus;
 import org.folio.TestMocks;
 import org.folio.TestUtil;
 import org.folio.dao.util.IdType;
@@ -811,7 +811,7 @@ public class SourceStorageBatchApiTest extends AbstractRestVerticleTest {
       .when()
       .post(SOURCE_STORAGE_BATCH_RECORDS_PATH)
       .then()
-      .statusCode(HttpStatus.SC_UNPROCESSABLE_ENTITY);
+      .statusCode(HttpStatus.SC_UNPROCESSABLE_CONTENT);
   }
 
   @Test
@@ -1194,7 +1194,7 @@ public class SourceStorageBatchApiTest extends AbstractRestVerticleTest {
       .when()
       .put(SOURCE_STORAGE_BATCH_PARSED_RECORDS_PATH)
       .then()
-      .statusCode(HttpStatus.SC_UNPROCESSABLE_ENTITY);
+      .statusCode(HttpStatus.SC_UNPROCESSABLE_CONTENT);
   }
 
   @Test

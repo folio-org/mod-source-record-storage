@@ -24,7 +24,7 @@ import java.util.List;
 import java.util.Random;
 import java.util.UUID;
 import java.util.stream.IntStream;
-import org.apache.http.HttpStatus;
+import org.folio.HttpStatus;
 import org.folio.TestUtil;
 import org.folio.dao.util.MatchField;
 import org.folio.dao.util.RecordDaoUtil;
@@ -886,7 +886,7 @@ public class RecordsMatchingApiTest extends AbstractRestVerticleTest {
         .withFilters(List.of()))
       .post(RECORDS_MATCHING_PATH)
       .then()
-      .statusCode(HttpStatus.SC_UNPROCESSABLE_ENTITY);
+      .statusCode(HttpStatus.SC_UNPROCESSABLE_CONTENT);
   }
 
   @Test
@@ -903,7 +903,7 @@ public class RecordsMatchingApiTest extends AbstractRestVerticleTest {
           .withSubfield("a"))))
       .post(RECORDS_MATCHING_PATH)
       .then()
-      .statusCode(HttpStatus.SC_UNPROCESSABLE_ENTITY);
+      .statusCode(HttpStatus.SC_UNPROCESSABLE_CONTENT);
   }
 
   @Test

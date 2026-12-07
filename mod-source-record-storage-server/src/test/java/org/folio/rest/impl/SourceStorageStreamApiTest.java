@@ -28,7 +28,7 @@ import java.util.Objects;
 import java.util.Scanner;
 import java.util.UUID;
 import java.util.stream.Stream;
-import org.apache.http.HttpStatus;
+import org.folio.HttpStatus;
 import org.folio.TestUtil;
 import org.folio.dao.util.ParsedRecordDaoUtil;
 import org.folio.dao.util.SnapshotDaoUtil;

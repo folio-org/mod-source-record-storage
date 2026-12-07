@@ -5,7 +5,7 @@ import io.restassured.RestAssured;
 import java.io.IOException;
 import java.util.Collections;
 import java.util.List;
-import org.apache.http.HttpStatus;
+import org.folio.HttpStatus;
 import org.folio.TestUtil;
 import org.folio.rest.jaxrs.model.RawRecord;
 import org.folio.rest.jaxrs.model.TestMarcRecordsCollection;
@@ -44,7 +44,7 @@ public class TestMarcRecordsApiTest extends AbstractRestVerticleTest {
       .when()
       .post(POPULATE_TEST_MARK_RECORDS_PATH)
       .then()
-      .statusCode(HttpStatus.SC_UNPROCESSABLE_ENTITY);
+      .statusCode(HttpStatus.SC_UNPROCESSABLE_CONTENT);
 
     RestAssured.given()
       .spec(spec)

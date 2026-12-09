@@ -13,7 +13,7 @@ import java.io.IOException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
-import org.apache.http.HttpStatus;
+import org.folio.HttpStatus;
 import org.folio.TestUtil;
 import org.folio.dao.util.SnapshotDaoUtil;
 import org.folio.rest.jaxrs.model.ExternalIdsHolder;
@@ -323,7 +323,7 @@ public class RecordsGenerationTest extends AbstractRestVerticleTest {
     RestAssured.given()
       .spec(spec)
       .when()
-      .get(SOURCE_STORAGE_RECORDS_PATH + "/" + UUID.randomUUID().toString() + "/formatted")
+      .get(SOURCE_STORAGE_RECORDS_PATH + "/" + UUID.randomUUID() + "/formatted")
       .then()
       .statusCode(HttpStatus.SC_NOT_FOUND);
   }
@@ -333,7 +333,7 @@ public class RecordsGenerationTest extends AbstractRestVerticleTest {
     RestAssured.given()
       .spec(spec)
       .when()
-      .get(SOURCE_STORAGE_RECORDS_PATH + "/" + UUID.randomUUID().toString() + "/formatted?idType=INSTANCE")
+      .get(SOURCE_STORAGE_RECORDS_PATH + "/" + UUID.randomUUID() + "/formatted?idType=INSTANCE")
       .then()
       .statusCode(HttpStatus.SC_NOT_FOUND);
   }

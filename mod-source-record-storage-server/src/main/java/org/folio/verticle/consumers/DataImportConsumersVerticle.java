@@ -68,7 +68,7 @@ public class DataImportConsumersVerticle extends AbstractConsumerVerticle<String
 
   @Autowired
   public DataImportConsumersVerticle(KafkaConfig kafkaConfig,
-                                     @Qualifier("DataImportKafkaHandler")
+                                     @Qualifier("dataImportKafkaHandler")
                                      AsyncRecordHandler<String, byte[]> dataImportKafkaHandler) {
     super(kafkaConfig);
     this.dataImportKafkaHandler = dataImportKafkaHandler;

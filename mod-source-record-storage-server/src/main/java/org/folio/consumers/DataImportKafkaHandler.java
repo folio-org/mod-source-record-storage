@@ -40,7 +40,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 @Component
-@Qualifier("DataImportKafkaHandler")
+@Qualifier("dataImportKafkaHandler")
 public class DataImportKafkaHandler implements AsyncRecordHandler<String, byte[]> {
 
   private static final Logger LOGGER = LogManager.getLogger();
@@ -104,8 +104,9 @@ public class DataImportKafkaHandler implements AsyncRecordHandler<String, byte[]
   private boolean isSkippedAsCancelled(String jobId, DataImportEventPayload eventPayload,
                                        KafkaConsumerRecord<String, byte[]> targetRecord) {
     if (cancelledJobsIdCache.contains(jobId) && !CANCELLED_JOB_ALLOWED_EVENTS.contains(eventPayload.getEventType())) {
-      LOGGER.info("handle:: Skipping processing of event, topic: '{}', jobExecutionId: '{}', " +
-                  "eventType: '{}' because the job has been cancelled", targetRecord.topic(), jobId,
+      var topic = targetRecord.topic();
+      LOGGER.info("handle:: Skipping processing of event, topic: '{}', jobExecutionId: '{}', "
+                  + "eventType: '{}' because the job has been cancelled", topic, jobId,
         eventPayload.getEventType());
       return true;
     }
@@ -149,8 +150,8 @@ public class DataImportKafkaHandler implements AsyncRecordHandler<String, byte[]
     if (DI_ERROR.value().equals(processedPayload.getEventType())) {
       printLogInfo(ERROR,
         format("handle:: Failed to process data import event payload from topic %s", targetRecord.topic()), debugInfo);
-      return Future.failedFuture(format(
-        "Failed to process data import event payload from topic '%s' by jobExecutionId: '%s' with recordId: '%s' and chunkId: '%s' ",
+      return Future.failedFuture(format("Failed to process data import event payload from topic '%s' by "
+                                        + "jobExecutionId: '%s' with recordId: '%s' and chunkId: '%s' ",
         targetRecord.topic(), debugInfo[0], debugInfo[1], debugInfo[2]));
     }
     printLogInfo(INFO,

@@ -1,5 +1,8 @@
 package org.folio.consumers;
 
+import static org.folio.DataImportEventTypes.DI_ERROR;
+import static org.folio.dataimport.util.DataImportHeaders.RECORD_ID;
+
 import io.vertx.core.Vertx;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -8,9 +11,6 @@ import org.folio.kafka.KafkaConfig;
 import org.folio.processing.events.services.publisher.KafkaEventPublisher;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
-
-import static org.folio.DataImportEventTypes.DI_ERROR;
-import static org.folio.dataimport.util.DataImportHeaders.RECORD_ID;
 
 /**
  * Publishes DI_ERROR events to Kafka with a fixed-delay retry.
@@ -42,8 +42,8 @@ public class DiErrorEventSender {
   private void publish(DataImportEventPayload eventPayload, int retryCount) {
     String jobExecutionId = eventPayload.getJobExecutionId();
     String recordId = eventPayload.getContext().get(RECORD_ID);
-    LOGGER.info("publish:: Sending event with type '{}' to kafka topic '{}' with jobExecutionId: '{}' and recordId: '{}'",
-      DI_ERROR.value(), kafkaConfig.getEnvId(), jobExecutionId, recordId);
+    LOGGER.info("publish:: Sending event with type '{}' to kafka topic '{}' with jobExecutionId: '{}' "
+                + "and recordId: '{}'", DI_ERROR.value(), kafkaConfig.getEnvId(), jobExecutionId, recordId);
     try (var eventPublisher = new KafkaEventPublisher(kafkaConfig, vertx, 100)) {
       eventPublisher.publish(eventPayload)
         .whenComplete((event, throwable) -> handlePublishResult(eventPayload, retryCount, throwable));
@@ -56,15 +56,20 @@ public class DiErrorEventSender {
     String jobExecutionId = eventPayload.getJobExecutionId();
     String recordId = eventPayload.getContext().get(RECORD_ID);
     if (throwable == null) {
-      LOGGER.info("handlePublishResult:: Successfully sent event with type '{}' with jobExecutionId: '{}' and recordId: '{}'",
-        DI_ERROR.value(), jobExecutionId, recordId);
-    } else if (retryCount < MAX_RETRY_COUNT) {
-      LOGGER.info("handlePublishResult:: Error sending event with type '{}' with jobExecutionId: '{}' and recordId: '{}', retry attempt {}: {}",
-        DI_ERROR.value(), jobExecutionId, recordId, retryCount + 1, rootMessage(throwable));
-      vertx.setTimer(RETRY_DELAY_MS, timerId -> publish(eventPayload, retryCount + 1));
+      LOGGER.info("handlePublishResult:: Successfully sent event with type '{}' with jobExecutionId: '{}' "
+                  + "and recordId: '{}'", DI_ERROR.value(), jobExecutionId, recordId);
     } else {
-      LOGGER.error("handlePublishResult:: Failed to send event with type '{}' with jobExecutionId: '{}' and recordId: '{}' after {} attempts: {}",
-        DI_ERROR.value(), jobExecutionId, recordId, MAX_RETRY_COUNT, rootMessage(throwable));
+      var rootMessage = rootMessage(throwable);
+      if (retryCount < MAX_RETRY_COUNT) {
+        LOGGER.info("handlePublishResult:: Error sending event with type '{}' with jobExecutionId: '{}' "
+                    + "and recordId: '{}', retry attempt {}: {}",
+          DI_ERROR.value(), jobExecutionId, recordId, retryCount + 1, rootMessage);
+        vertx.setTimer(RETRY_DELAY_MS, timerId -> publish(eventPayload, retryCount + 1));
+      } else {
+        LOGGER.error("handlePublishResult:: Failed to send event with type '{}' with jobExecutionId: '{}' "
+                     + "and recordId: '{}' after {} attempts: {}",
+          DI_ERROR.value(), jobExecutionId, recordId, MAX_RETRY_COUNT, rootMessage);
+      }
     }
   }
 

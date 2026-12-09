@@ -54,9 +54,11 @@ public class JobProfileSnapshotCache {
    *   {@link ProfileSnapshotNotFoundException} if it does not exist, or {@link CacheLoadingException} on other errors
    */
   public Future<ProfileSnapshotWrapper> get(String profileSnapshotId, ConnectionParams params) {
+    if (profileSnapshotId == null) {
+      return Future.failedFuture(new CacheLoadingException("get:: profileSnapshotId cannot be null"));
+    }
     try {
-      CompletableFuture<ProfileSnapshotWrapper> cached =
-        cache.get(profileSnapshotId, (key, executor) -> load(key, params));
+      var cached = cache.get(profileSnapshotId, (key, executor) -> load(key, params));
       return Future.fromCompletionStage(cached)
         .onFailure(e -> cache.asMap().remove(profileSnapshotId, cached));
     } catch (Exception e) {

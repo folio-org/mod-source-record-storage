@@ -2,17 +2,17 @@ package org.folio.services.caches;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.folio.rest.jaxrs.model.ProfileType.ACTION_PROFILE;
 import static org.folio.rest.jaxrs.model.ProfileType.JOB_PROFILE;
-import static org.assertj.core.api.Assertions.assertThat;
 
 import com.github.tomakehurst.wiremock.client.WireMock;
-import com.github.tomakehurst.wiremock.stubbing.Scenario;
 import com.github.tomakehurst.wiremock.common.Slf4jNotifier;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
 import com.github.tomakehurst.wiremock.matching.RegexPattern;
 import com.github.tomakehurst.wiremock.matching.UrlPathPattern;
+import com.github.tomakehurst.wiremock.stubbing.Scenario;
 import io.vertx.core.Future;
 import io.vertx.core.Vertx;
 import io.vertx.core.json.Json;
@@ -32,7 +32,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
-
 @ExtendWith(VertxExtension.class)
 public class JobProfileSnapshotCacheTest {
 
@@ -41,10 +40,8 @@ public class JobProfileSnapshotCacheTest {
   private static final int CACHE_EXPIRATION_TIME = 3600;
   private static final int RETRY_ATTEMPTS = 3;
   private static final long RETRY_DELAY_MS = 10;
-
-  private Vertx vertx;
-  private JobProfileSnapshotCache jobProfileSnapshotCache;
-
+  private static final UrlPathPattern SNAPSHOT_URL_PATTERN =
+    new UrlPathPattern(new RegexPattern(PROFILE_SNAPSHOT_URL + "/.*"), true);
   @RegisterExtension
   WireMockExtension mockServer = WireMockExtension.newInstance()
     .configureStaticDsl(true)
@@ -52,14 +49,14 @@ public class JobProfileSnapshotCacheTest {
       .dynamicPort()
       .notifier(new Slf4jNotifier(true)))
     .build();
-
   ProfileSnapshotWrapper jobProfileSnapshot = new ProfileSnapshotWrapper()
     .withId(UUID.randomUUID().toString())
     .withContentType(JOB_PROFILE)
     .withChildSnapshotWrappers(List.of(new ProfileSnapshotWrapper()
       .withId(UUID.randomUUID().toString())
       .withContentType(ACTION_PROFILE)));
-
+  private Vertx vertx;
+  private JobProfileSnapshotCache jobProfileSnapshotCache;
   private ConnectionParams params;
 
   @BeforeEach
@@ -76,9 +73,6 @@ public class JobProfileSnapshotCacheTest {
       XOkapiHeaders.URL, mockServer.baseUrl()
     ));
   }
-
-  private static final UrlPathPattern SNAPSHOT_URL_PATTERN =
-    new UrlPathPattern(new RegexPattern(PROFILE_SNAPSHOT_URL + "/.*"), true);
 
   @DisplayName("should return profile snapshot when it is found")
   @Test
@@ -191,8 +185,10 @@ public class JobProfileSnapshotCacheTest {
       Future<ProfileSnapshotWrapper> future = jobProfileSnapshotCache.get(null, this.params);
 
       // then
-      future.onComplete(testContext.failing(error -> testContext.completeNow()));
+      future.onComplete(testContext.failing(error -> {
+        assertThat(error).isInstanceOf(CacheLoadingException.class);
+        testContext.completeNow();
+      }));
     });
   }
-
 }

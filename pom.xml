@@ -39,7 +39,6 @@
     <staedi.version>1.26.7</staedi.version>
     <jsqlparser.version>5.4</jsqlparser.version>
     <caffeine.version>3.3.1</caffeine.version>
-    <hikari-cp.version>7.1.0</hikari-cp.version>
     <jooq.version>3.21.10</jooq.version>
     <postgres.version>42.7.15</postgres.version>
     <postgres.image>postgres:16-alpine</postgres.image>

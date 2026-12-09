@@ -7,6 +7,7 @@ import static org.folio.services.RecordServiceImpl.SUBFIELD_S;
 import static org.folio.services.RecordServiceImpl.UPDATE_RECORD_DUPLICATE_EXCEPTION;
 import static org.folio.services.util.AdditionalFieldsUtil.TAG_999;
 import static org.folio.services.util.AdditionalFieldsUtil.getFieldFromMarcRecord;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -77,6 +78,7 @@ import org.jooq.SortOrder;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -1636,6 +1638,33 @@ public class RecordServiceTest extends AbstractLBServiceTest {
   @Test
   void shouldGetNoRecordsWithLimitNotEqualsZero(VertxTestContext testContext) {
     getTotalRecordsAndRecordsDependsOnLimit(testContext, 1);
+  }
+
+  @DisplayName("should not save records when a later table insert fails in batch save")
+  @Test
+  void shouldRollBackRecords_whenRawRecordInsertFailsInBatchSave(VertxTestContext testContext) {
+    // given a record whose raw record violates the NOT NULL constraint, which fails after the records insert
+    Record invalidRecord = TestMocks.getRecords().stream()
+      .filter(rec -> rec.getRecordType().equals(Record.RecordType.MARC_BIB))
+      .findFirst()
+      .orElseThrow()
+      .withSnapshotId(TestMocks.getSnapshot(0).getJobExecutionId());
+    invalidRecord.withRawRecord(new RawRecord().withId(invalidRecord.getId()).withContent(null));
+    RecordCollection recordCollection = new RecordCollection()
+      .withRecords(List.of(invalidRecord))
+      .withTotalRecords(1);
+    var okapiHeaders = Map.of(XOkapiHeaders.TENANT, TENANT_ID);
+
+    // when
+    vertx.runOnContext(v -> recordService.saveRecords(recordCollection, okapiHeaders)
+      .transform(saved -> recordDao.getRecordById(invalidRecord.getId(), TENANT_ID)
+        .map(found -> Map.entry(saved.failed(), found)))
+      // then
+      .onComplete(testContext.succeeding(result -> testContext.verify(() -> {
+        assertThat(result.getKey()).isTrue();
+        assertThat(result.getValue()).isEmpty();
+        testContext.completeNow();
+      }))));
   }
 
   @Test

@@ -86,22 +86,6 @@ public final class RawRecordDaoUtil {
   }
 
   /**
-   * Convert database query result {@link Record} to {@link RawRecord}
-   *
-   * @param dbRecord query result record
-   * @return RawRecord
-   */
-  public static RawRecord toJoinedRawRecord(Record dbRecord) {
-    RawRecord rawRecord = new RawRecord();
-    UUID id = dbRecord.get(org.folio.rest.jooq.tables.RawRecordsLb.RAW_RECORDS_LB.ID);
-    if (Objects.nonNull(id)) {
-      rawRecord.withId(id.toString());
-    }
-    return rawRecord
-      .withContent(dbRecord.get(RAW_RECORD_CONTENT, String.class));
-  }
-
-  /**
    * Convert database query result {@link RowSet} to {@link Optional} {@link RawRecord}
    *
    * @param rowSet query row set

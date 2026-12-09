@@ -90,23 +90,6 @@ public final class ErrorRecordDaoUtil {
   }
 
   /**
-   * Convert database query result {@link Row} to {@link ErrorRecord}
-   *
-   * @param dbRecord query result record
-   * @return ErrorRecord
-   */
-  public static ErrorRecord toJoinedErrorRecord(Record dbRecord) {
-    ErrorRecord errorRecord = new ErrorRecord();
-    UUID id = dbRecord.get(ERROR_RECORDS_LB.ID);
-    if (Objects.nonNull(id)) {
-      errorRecord.withId(id.toString());
-    }
-    return errorRecord
-      .withContent(dbRecord.get(ERROR_RECORD_CONTENT, String.class))
-      .withDescription(dbRecord.get(ERROR_RECORDS_LB.DESCRIPTION));
-  }
-
-  /**
    * Convert database query result {@link RowSet} to {@link Optional} {@link ErrorRecord}
    *
    * @param rowSet query result row set

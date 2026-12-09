@@ -5,6 +5,7 @@ import io.vertx.core.Future;
 import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
 import io.vertx.core.VertxException;
+import io.vertx.sqlclient.DatabaseException;
 import io.vertx.sqlclient.Pool;
 import io.vertx.sqlclient.Row;
 import io.vertx.sqlclient.RowSet;
@@ -20,6 +21,11 @@ import org.jooq.conf.Settings;
 import org.jooq.impl.DSL;
 
 import java.nio.channels.ClosedChannelException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -28,6 +34,8 @@ import java.util.function.Supplier;
  * The executor provides built-in retry functionality for transactional operations
  * based on a configurable number of retries ({@link #numRetries}) and delay ({@link #retryDelay}),
  * specifically for exceptions like {@link VertxException}, {@link ClosedChannelException}.
+ * Errors reported by the database itself ({@link DatabaseException}) are not retried:
+ * they are caused by the query or the data, and fail again on every attempt.
  */
 public class PgPoolQueryExecutor implements QueryExecutor {
 
@@ -48,11 +56,20 @@ public class PgPoolQueryExecutor implements QueryExecutor {
   }
 
   @Override
-  @SuppressWarnings("resource")
   public Future<RowSet<Row>> execute(Function<DSLContext, Query> queryFunction) {
     Query query = queryFunction.apply(dslContext);
     return pool.preparedQuery(query.getSQL())
       .execute(Tuple.from(query.getBindValues()));
+  }
+
+  @Override
+  public Future<RowSet<Row>> executeBatch(String sql, List<Tuple> batch) {
+    return pool.preparedQuery(sql).executeBatch(batch);
+  }
+
+  @Override
+  public Future<int[]> executeBatch(List<Function<DSLContext, Query>> queryFunctions) {
+    return executeBatches(queryFunctions, this::executeBatch);
   }
 
   /**
@@ -66,6 +83,36 @@ public class PgPoolQueryExecutor implements QueryExecutor {
     return retryOf(
       () -> pool.withTransaction(connection -> action.apply(new TransactionBoundQueryExecutor(connection))),
       numRetries);
+  }
+
+  /**
+   * Renders the queries, groups the ones that render the same SQL and runs each group with {@code batchRunner}.
+   */
+  private static Future<int[]> executeBatches(List<Function<DSLContext, Query>> queryFunctions,
+                                              BiFunction<String, List<Tuple>, Future<RowSet<Row>>> batchRunner) {
+    Map<String, List<Integer>> indexesBySql = new LinkedHashMap<>();
+    Map<String, List<Tuple>> tuplesBySql = new LinkedHashMap<>();
+    for (int i = 0; i < queryFunctions.size(); i++) {
+      Query query = queryFunctions.get(i).apply(dslContext);
+      indexesBySql.computeIfAbsent(query.getSQL(), sql -> new ArrayList<>()).add(i);
+      tuplesBySql.computeIfAbsent(query.getSQL(), sql -> new ArrayList<>()).add(Tuple.from(query.getBindValues()));
+    }
+
+    int[] updateCounts = new int[queryFunctions.size()];
+    Future<Void> chain = Future.succeededFuture();
+    for (var entry : tuplesBySql.entrySet()) {
+      List<Integer> indexes = indexesBySql.get(entry.getKey());
+      chain = chain.compose(v -> batchRunner.apply(entry.getKey(), entry.getValue()))
+        .map(rowSet -> {
+          var current = rowSet;
+          for (int index : indexes) {
+            updateCounts[index] = current.rowCount();
+            current = current.next();
+          }
+          return null;
+        });
+    }
+    return chain.map(v -> updateCounts);
   }
 
   /**
@@ -83,7 +130,7 @@ public class PgPoolQueryExecutor implements QueryExecutor {
     }
 
     return supplier.get().recover(err -> {
-      if (err instanceof VertxException || err instanceof ClosedChannelException) {
+      if (isRetryable(err)) {
 
         Promise<U> promise = Promise.promise();
         Context currentContext = Vertx.currentContext();
@@ -104,6 +151,11 @@ public class PgPoolQueryExecutor implements QueryExecutor {
     });
   }
 
+  private static boolean isRetryable(Throwable err) {
+    return (err instanceof VertxException && !(err instanceof DatabaseException))
+      || err instanceof ClosedChannelException;
+  }
+
   /**
    * A query executor that is bound to a specific transaction.
    */
@@ -121,6 +173,17 @@ public class PgPoolQueryExecutor implements QueryExecutor {
       Query query = queryFunction.apply(dslContext);
       return connection.preparedQuery(query.getSQL())
         .execute(Tuple.from(query.getBindValues()));
+    }
+
+    @Override
+    @SuppressWarnings("resource")
+    public Future<RowSet<Row>> executeBatch(String sql, List<Tuple> batch) {
+      return connection.preparedQuery(sql).executeBatch(batch);
+    }
+
+    @Override
+    public Future<int[]> executeBatch(List<Function<DSLContext, Query>> queryFunctions) {
+      return executeBatches(queryFunctions, this::executeBatch);
     }
 
   }

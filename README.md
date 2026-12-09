@@ -188,18 +188,17 @@ To simplify the tracking of schemas changes, the tenant versioning is displayed 
 
 ### Database connections
 
-The module keeps two connection pools per tenant: a reactive Vert.x pool used by almost all queries,
-and a blocking JDBC (Hikari) data source used by the batch operations that run inside
-`executeBlocking`. Both are configured from the standard FOLIO `DB_*` environment variables:
+The module keeps one reactive Vert.x connection pool per tenant, used by all queries. It is configured
+from the standard FOLIO `DB_*` environment variables:
 
 | Variable | Default | Applies to | Description |
 |---|---|---|---|
-| `DB_MAXPOOLSIZE` | `15` | both pools | maximum number of connections per tenant and pool |
-| `DB_CONNECTIONRELEASEDELAY` | `60000` | both pools | milliseconds after which an idle connection is closed |
+| `DB_MAXPOOLSIZE` | `15` | reactive pool | maximum number of connections per tenant |
+| `DB_CONNECTIONRELEASEDELAY` | `60000` | reactive pool | milliseconds after which an idle connection is closed |
 | `DB_MAX_LIFETIME` | `1800000` | reactive pool | milliseconds after which a connection is replaced |
 | `DB_CONNECTION_TIMEOUT` | `30` | reactive pool | **seconds** to wait for a connection from the pool |
 | `DB_TCP_USER_TIMEOUT` | `60000` | reactive pool | milliseconds that transmitted data may stay unacknowledged before the operating system aborts the connection (`TCP_USER_TIMEOUT`); `0` keeps the operating system default, which is about 15.5 minutes on Linux |
-| `DB_SERVER_PEM` | none | both pools | PEM encoded certificate of the database server; when set, both pools require TLS and verify the server against this certificate, otherwise TLS is disabled |
+| `DB_SERVER_PEM` | none | reactive pool | PEM encoded certificate of the database server; when set, the pool requires TLS and verifies the server against this certificate, otherwise TLS is disabled |
 
 `DB_TCP_USER_TIMEOUT` is what bounds a connection that was broken silently by something on the
 network path, for example NAT or conntrack on a Kubernetes node, a firewall, or a Pgpool VIP

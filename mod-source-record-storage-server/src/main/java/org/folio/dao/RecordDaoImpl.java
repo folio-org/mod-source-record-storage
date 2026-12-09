@@ -46,6 +46,8 @@ import io.reactivex.Completable;
 import io.reactivex.Flowable;
 import io.vertx.core.Context;
 import io.vertx.core.Future;
+import io.vertx.core.json.JsonObject;
+import io.vertx.pgclient.PgException;
 import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
 import io.vertx.reactivex.sqlclient.Pool;
@@ -56,8 +58,6 @@ import io.vertx.reactivex.sqlclient.Transaction;
 import io.vertx.sqlclient.Row;
 
 import java.io.IOException;
-import java.sql.Connection;
-import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -71,6 +71,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import javax.ws.rs.BadRequestException;
@@ -130,7 +131,6 @@ import org.folio.rest.jooq.enums.RecordState;
 import org.folio.rest.jooq.tables.records.ErrorRecordsLbRecord;
 import org.folio.rest.jooq.tables.records.RawRecordsLbRecord;
 import org.folio.rest.jooq.tables.records.RecordsLbRecord;
-import org.folio.rest.jooq.tables.records.SnapshotsLbRecord;
 import org.folio.services.RecordSearchParameters;
 import org.folio.services.domainevent.RecordDomainEventPublisher;
 import org.folio.services.entities.RecordsModifierOperator;
@@ -140,25 +140,22 @@ import org.folio.services.util.parser.ParseFieldsResult;
 import org.folio.services.util.parser.ParseLeaderResult;
 import org.jooq.CommonTableExpression;
 import org.jooq.Condition;
-import org.jooq.Configuration;
 import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.JSONB;
-import org.jooq.LoaderError;
 import org.jooq.Name;
 import org.jooq.OrderField;
 import org.jooq.Record1;
+import org.jooq.Query;
 import org.jooq.ResultQuery;
 import org.jooq.SelectConditionStep;
 import org.jooq.SelectJoinStep;
 import org.jooq.SortOrder;
 import org.jooq.Table;
 import org.jooq.TableLike;
-import org.jooq.UpdateConditionStep;
 import org.jooq.UpdateSetFirstStep;
 import org.jooq.UpdateSetMoreStep;
 import org.jooq.conf.ParamType;
-import org.jooq.exception.DataAccessException;
 import org.jooq.impl.DSL;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -742,7 +739,7 @@ public class RecordDaoImpl implements RecordDao {
       return Future.failedFuture("saveRecords must be executed by a Vertx thread");
     }
 
-    return context.owner().executeBlocking(() -> saveRecords(recordCollection, snapshotId, recordType, tenantId), false)
+    return saveRecords(recordCollection, snapshotId, recordType, tenantId)
       .map(recordsBatchResponse -> {
         LOG.debug("saveRecords:: batch record save was successful");
         recordsBatchResponse.getRecords()
@@ -772,18 +769,16 @@ public class RecordDaoImpl implements RecordDao {
     // for UPDATE event publication after the transaction commits.
     Map<String, Record> oldRecordsByKey = new HashMap<>();
 
-    return context.owner().executeBlocking(
-      () -> {
-        try (Connection connection = getConnection(tenantId)) {
-          return DSL.using(connection).transactionResult(ctx -> {
-            DSLContext dsl = DSL.using(ctx);
-            var queryResult = readRecords(dsl, condition, recordType, 0, externalIds.size(), false, emptyList());
-            var records = queryResult.fetch(this::toRecord);
-
+    return getQueryExecutor(tenantId).transaction(txQE -> {
+        // a retry of the transaction starts over with the records of the database
+        oldRecordsByKey.clear();
+        return txQE.execute(dsl -> readRecords(dsl, condition, recordType, 0, externalIds.size(), false, emptyList()))
+          .map(this::toRecords)
+          .compose(records -> {
             LOG.debug("saveRecordsByExternalIds:: Fetched {} old records from DB", records.size());
             if (CollectionUtils.isEmpty(records)) {
               LOG.warn("saveRecordsByExternalIds:: No records returned from the fetch query");
-              return new RecordsBatchResponse().withTotalRecords(0);
+              return Future.succeededFuture(new RecordsBatchResponse().withTotalRecords(0));
             }
 
             // Deep-clone old records via Jackson tree conversion so that later mutations
@@ -796,48 +791,21 @@ public class RecordDaoImpl implements RecordDao {
             }
 
             var existingRecordsCollection = new RecordCollection().withRecords(records).withTotalRecords(records.size());
-            var modifiedRecords = recordsModifier.apply(existingRecordsCollection);
-
-            // validate snapshot
-            var snapshotId = modifiedRecords.getRecords().getFirst().getSnapshotId();
-            var snapshotIdsAreDifferent = records.stream().anyMatch(r -> !Objects.equals(snapshotId, r.getSnapshotId()));
-            if (snapshotIdsAreDifferent) {
-              throw new BadRequestException("Batch record collection only supports single snapshot");
-            }
-            validateSnapshot(UUID.fromString(snapshotId), ctx);
-
-            // extract db records to save
-            Set<UUID> matchedIds = new HashSet<>();
-            List<RecordsLbRecord> dbRecords = new ArrayList<>();
-            List<RawRecordsLbRecord> dbRawRecords = new ArrayList<>();
-            List<org.jooq.Record> dbParsedRecords = new ArrayList<>();
-            List<ErrorRecordsLbRecord> dbErrorRecords = new ArrayList<>();
-
-            List<String> errorMessages = validateAndExtractDatabasePersistRecords(modifiedRecords.getRecords(), recordType,
-              matchedIds, dbRecords, dbRawRecords, dbParsedRecords, dbErrorRecords);
-
-            // save records
-            LOG.info("saveRecordsByExternalIds:: recordCollection: {}", modifiedRecords.getTotalRecords());
-            persistDatabaseRecords(dsl, recordType, matchedIds, dbRecords, dbRawRecords, dbParsedRecords, dbErrorRecords);
-
-            // return result
-            queryResult = readRecords(dsl, condition, recordType, 0, externalIds.size(), false, emptyList());
-            records = queryResult.fetch(this::toRecord);
-
-            return new RecordsBatchResponse()
-              .withRecords(records)
-              .withTotalRecords(records.size())
-              .withErrorMessages(errorMessages);
+            // the modifier may block, so it must not run on the event loop
+            return context.owner().executeBlocking(() -> recordsModifier.apply(existingRecordsCollection), false)
+              .compose(modifiedRecords -> saveModifiedRecords(txQE, records, modifiedRecords, condition, externalIds.size(),
+                recordType));
           });
-        } catch (DuplicateEventException e) {
+      })
+      .recover(e -> {
+        if (e instanceof DuplicateEventException) {
           LOG.info("saveRecordsByExternalIds:: Skipped saving records due to duplicate event: {}", e.getMessage());
-          throw e;
-        } catch (SQLException | DataAccessException e) {
+        } else {
           LOG.warn("saveRecordsByExternalIds:: Failed to read and save modified records", e);
-          throw e;
         }
-      }
-    ).map(response -> {
+        return Future.failedFuture(e);
+      })
+      .map(response -> {
         LOG.debug("saveRecordsByExternalIds:: batch record save was successful");
         // This method only serves UPDATE flows (see AuthorityLinkChunkKafkaHandler),
         // so every saved record has a pre-modification snapshot in oldRecordsByKey
@@ -884,203 +852,180 @@ public class RecordDaoImpl implements RecordDao {
       .limit(limit > 0 ? limit : DEFAULT_LIMIT_FOR_GET_RECORDS);
   }
 
-  private void persistDatabaseRecords(DSLContext dsl,
-                                      RecordType recordType,
-                                      Set<UUID> matchedIds,
-                                      List<RecordsLbRecord> dbRecords,
-                                      List<RawRecordsLbRecord> dbRawRecords,
-                                      List<org.jooq.Record> dbParsedRecords,
-                                      List<ErrorRecordsLbRecord> dbErrorRecords) throws IOException {
-    LOG.info("persistDatabaseRecords:: dbRecords: {}", dbRecords.size());
-    List<UUID> ids = new ArrayList<>();
-
-    // lookup the latest generation by matched id and committed snapshot updated before current snapshot
-    dsl.select(RECORDS_LB.MATCHED_ID, RECORDS_LB.ID, RECORDS_LB.GENERATION)
-      .distinctOn(RECORDS_LB.MATCHED_ID)
-      .from(RECORDS_LB)
-      .innerJoin(SNAPSHOTS_LB).on(RECORDS_LB.SNAPSHOT_ID.eq(SNAPSHOTS_LB.ID))
-      .where(RECORDS_LB.MATCHED_ID.in(matchedIds)
-        .and(SNAPSHOTS_LB.STATUS.in(JobExecutionStatus.COMMITTED, JobExecutionStatus.ERROR, JobExecutionStatus.CANCELLED))
-      )
-      .orderBy(RECORDS_LB.MATCHED_ID.asc(), RECORDS_LB.GENERATION.desc())
-      .fetchStream().forEach(r -> ids.add(r.get(RECORDS_LB.ID)));
-
-    dbRecords.forEach(dbRecord -> {
-      var generation = Optional.ofNullable(dbRecord.getGeneration())
-        .map(g -> ++g)
-        .orElse(0);
-      LOG.debug("persistDatabaseRecords:: matchedId: {}, set new generation: {}", dbRecord.getMatchedId(), generation);
-      dbRecord.setGeneration(generation);
-    });
-
-    // update matching records state
-    if(CollectionUtils.isNotEmpty(ids)) {
-      LOG.debug("persistDatabaseRecords:: set ids: {} state to OLD", ids.size());
-      dsl.update(RECORDS_LB)
-        .set(RECORDS_LB.STATE, RecordState.OLD)
-        .where(RECORDS_LB.ID.in(ids))
-        .execute();
+  private Future<RecordsBatchResponse> saveModifiedRecords(QueryExecutor txQE, List<Record> oldRecords,
+                                                           RecordCollection modifiedRecords, Condition condition,
+                                                           int limit, RecordType recordType) {
+    // validate snapshot
+    var snapshotId = modifiedRecords.getRecords().getFirst().getSnapshotId();
+    var snapshotIdsAreDifferent = oldRecords.stream().anyMatch(r -> !Objects.equals(snapshotId, r.getSnapshotId()));
+    if (snapshotIdsAreDifferent) {
+      return Future.failedFuture(new BadRequestException("Batch record collection only supports single snapshot"));
     }
 
-    // batch insert records updating generation if required
-    var recordsLoadingErrors = dsl.loadInto(RECORDS_LB)
-      .onErrorAbort()
-      .loadRecords(dbRecords)
-      .fieldsCorresponding()
-      .execute()
-      .errors();
+    return validateSnapshot(txQE, UUID.fromString(snapshotId))
+      .compose(v -> {
+        // extract db records to save
+        Set<UUID> matchedIds = new HashSet<>();
+        List<RecordsLbRecord> dbRecords = new ArrayList<>();
+        List<RawRecordsLbRecord> dbRawRecords = new ArrayList<>();
+        List<org.jooq.Record> dbParsedRecords = new ArrayList<>();
+        List<ErrorRecordsLbRecord> dbErrorRecords = new ArrayList<>();
 
-    validateRecordsPersist(recordsLoadingErrors);
+        List<String> errorMessages = validateAndExtractDatabasePersistRecords(modifiedRecords.getRecords(), recordType,
+          matchedIds, dbRecords, dbRawRecords, dbParsedRecords, dbErrorRecords);
 
-    // batch insert raw records
-    dsl.loadInto(RAW_RECORDS_LB)
-      .onDuplicateKeyUpdate()
-      .onErrorAbort()
-      .loadRecords(dbRawRecords)
-      .fieldsCorresponding()
-      .execute();
-
-    // batch insert parsed records
-    recordType.toLoaderOptionsStep(dsl)
-      .onDuplicateKeyUpdate()
-      .onErrorAbort()
-      .loadRecords(dbParsedRecords)
-      .fieldsCorresponding()
-      .execute();
-
-    if (!dbErrorRecords.isEmpty()) {
-      // batch insert error records
-      dsl.loadInto(ERROR_RECORDS_LB)
-        .onDuplicateKeyUpdate()
-        .onErrorAbort()
-        .loadRecords(dbErrorRecords)
-        .fieldsCorresponding()
-        .execute();
-    }
+        // save records
+        LOG.info("saveRecordsByExternalIds:: recordCollection: {}", modifiedRecords.getTotalRecords());
+        return persistDatabaseRecords(txQE, recordType, matchedIds, dbRecords, dbRawRecords, dbParsedRecords,
+          dbErrorRecords, false)
+          // return result
+          .compose(persisted -> txQE.execute(dsl -> readRecords(dsl, condition, recordType, 0, limit, false, emptyList())))
+          .map(rowSet -> {
+            var records = toRecords(rowSet);
+            return new RecordsBatchResponse()
+              .withRecords(records)
+              .withTotalRecords(records.size())
+              .withErrorMessages(errorMessages);
+          });
+      });
   }
 
-  private RecordsBatchResponse saveRecords(RecordCollection recordCollection, String snapshotId, RecordType recordType,
-                                           String tenantId) {
-    Set<UUID> matchedIds = new HashSet<>();
-    List<RecordsLbRecord> dbRecords = new ArrayList<>();
-    List<RawRecordsLbRecord> dbRawRecords = new ArrayList<>();
-    List<org.jooq.Record> dbParsedRecords = new ArrayList<>();
-    List<ErrorRecordsLbRecord> dbErrorRecords = new ArrayList<>();
+  /**
+   * Saves the records, raw records, parsed records and error records using the given transaction, so that either
+   * all of them or none are saved.
+   *
+   * @param generationFromLookup {@code true} to set the generation of the records from the latest generation found
+   *                             for their matched id (0 if none), {@code false} to increment the generation they have
+   */
+  private Future<Void> persistDatabaseRecords(QueryExecutor txQE,
+                                              RecordType recordType,
+                                              Set<UUID> matchedIds,
+                                              List<RecordsLbRecord> dbRecords,
+                                              List<RawRecordsLbRecord> dbRawRecords,
+                                              List<org.jooq.Record> dbParsedRecords,
+                                              List<ErrorRecordsLbRecord> dbErrorRecords,
+                                              boolean generationFromLookup) {
+    LOG.info("persistDatabaseRecords:: dbRecords: {}", dbRecords.size());
 
-    // make sure only one snapshot id
-    var snapshotIdsAreDifferent = recordCollection.getRecords().stream()
-      .anyMatch(r -> !Objects.equals(snapshotId, r.getSnapshotId()));
-    if (snapshotIdsAreDifferent) {
-      throw new BadRequestException("Batch record collection only supports single snapshot");
-    }
-
-    List<String> errorMessages = validateAndExtractDatabasePersistRecords(recordCollection.getRecords(), recordType,
-      matchedIds, dbRecords, dbRawRecords, dbParsedRecords, dbErrorRecords);
-
-    try (Connection connection = getConnection(tenantId)) {
-      return DSL.using(connection).transactionResult(ctx -> {
-        DSLContext dsl = DSL.using(ctx);
-
-        // validate snapshot
-        validateSnapshot(UUID.fromString(snapshotId), ctx);
-
+    // lookup the latest generation by matched id and committed snapshot updated before current snapshot
+    return txQE.execute(dsl -> dsl.select(RECORDS_LB.MATCHED_ID, RECORDS_LB.ID, RECORDS_LB.GENERATION)
+        .distinctOn(RECORDS_LB.MATCHED_ID)
+        .from(RECORDS_LB)
+        .innerJoin(SNAPSHOTS_LB).on(RECORDS_LB.SNAPSHOT_ID.eq(SNAPSHOTS_LB.ID))
+        .where(RECORDS_LB.MATCHED_ID.in(matchedIds)
+          .and(SNAPSHOTS_LB.STATUS.in(JobExecutionStatus.COMMITTED, JobExecutionStatus.ERROR, JobExecutionStatus.CANCELLED))
+        )
+        .orderBy(RECORDS_LB.MATCHED_ID.asc(), RECORDS_LB.GENERATION.desc()))
+      .compose(rowSet -> {
         List<UUID> ids = new ArrayList<>();
         Map<UUID, Integer> matchedGenerations = new HashMap<>();
+        rowSet.forEach(row -> {
+          ids.add(row.getUUID(RECORDS_LB.ID.getName()));
+          matchedGenerations.put(row.getUUID(RECORDS_LB.MATCHED_ID.getName()),
+            row.getInteger(RECORDS_LB.GENERATION.getName()));
+        });
+        LOG.info("persistDatabaseRecords:: dbRecords: {}, matchedGenerations: {}", dbRecords.size(), matchedGenerations.size());
 
-        // lookup the latest generation by matched id and committed snapshot updated before current snapshot
-        dsl.select(RECORDS_LB.MATCHED_ID, RECORDS_LB.ID, RECORDS_LB.GENERATION)
-          .distinctOn(RECORDS_LB.MATCHED_ID)
-          .from(RECORDS_LB)
-          .innerJoin(SNAPSHOTS_LB).on(RECORDS_LB.SNAPSHOT_ID.eq(SNAPSHOTS_LB.ID))
-          .where(RECORDS_LB.MATCHED_ID.in(matchedIds)
-            .and(SNAPSHOTS_LB.STATUS.in(JobExecutionStatus.COMMITTED, JobExecutionStatus.ERROR, JobExecutionStatus.CANCELLED))
-          )
-          .orderBy(RECORDS_LB.MATCHED_ID.asc(), RECORDS_LB.GENERATION.desc())
-          .fetchStream().forEach(r -> {
-            UUID id = r.get(RECORDS_LB.ID);
-            UUID matchedId = r.get(RECORDS_LB.MATCHED_ID);
-            int generation = r.get(RECORDS_LB.GENERATION);
-            ids.add(id);
-            matchedGenerations.put(matchedId, generation);
-          });
-
-        LOG.info("saveRecords:: recordCollection: {}, dbRecords: {}, matchedGenerations: {}",
-          recordCollection.getTotalRecords(), dbRecords.size(), matchedGenerations.size());
+        dbRecords.forEach(dbRecord -> {
+          Integer generation = generationFromLookup ? matchedGenerations.get(dbRecord.getMatchedId()) : dbRecord.getGeneration();
+          dbRecord.setGeneration(Objects.nonNull(generation) ? generation + 1 : 0);
+          LOG.debug("persistDatabaseRecords:: matchedId: {}, set new generation: {}",
+            dbRecord.getMatchedId(), dbRecord.getGeneration());
+        });
 
         // update matching records state
-        if(!ids.isEmpty()) {
-          dsl.update(RECORDS_LB)
+        if (ids.isEmpty()) {
+          return Future.<Void>succeededFuture();
+        }
+        LOG.debug("persistDatabaseRecords:: set ids: {} state to OLD", ids.size());
+        return txQE.execute(dsl -> dsl.update(RECORDS_LB)
             .set(RECORDS_LB.STATE, RecordState.OLD)
-            .where(RECORDS_LB.ID.in(ids))
-            .execute();
-        }
+            .where(RECORDS_LB.ID.in(ids)))
+          .mapEmpty();
+      })
+      // batch insert records
+      .compose(v -> txQE.executeBatch(toQueryFunctions(dbRecords, RecordDaoImpl::insertRecordQuery)))
+      .recover(RecordDaoImpl::mapUniqueViolation)
+      // batch insert raw records
+      .compose(v -> txQE.executeBatch(toQueryFunctions(dbRawRecords, RecordDaoImpl::upsertRawRecordQuery)))
+      // batch insert parsed records
+      .compose(v -> txQE.executeBatch(toQueryFunctions(dbParsedRecords,
+        (dsl, dbParsedRecord) -> ParsedRecordDaoUtil.upsertQuery(dsl, recordType, dbParsedRecord))))
+      // batch insert error records
+      .compose(v -> txQE.executeBatch(toQueryFunctions(dbErrorRecords, RecordDaoImpl::upsertErrorRecordQuery)))
+      .mapEmpty();
+  }
 
-        // batch insert records updating generation if required
-        var recordsLoadingErrors = dsl.loadInto(RECORDS_LB)
-          .batchAfter(1000)
-          .bulkAfter(500)
-          .commitAfter(1000)
-          .onErrorAbort()
-          .loadRecords(dbRecords.stream()
-            .map(recordDto -> {
-              Integer generation = matchedGenerations.get(recordDto.getMatchedId());
-              recordDto.setGeneration(Objects.nonNull(generation) ? ++generation : 0);
-              LOG.debug("saveRecords:: matchedId: {}, set new generation: {}",
-                recordDto.getMatchedId(), generation);
-              return recordDto;
-            })
-            .toList())
-          .fieldsCorresponding()
-          .execute()
-          .errors();
+  private static <T> List<Function<DSLContext, Query>> toQueryFunctions(List<T> items,
+                                                                        BiFunction<DSLContext, T, Query> queryBuilder) {
+    return items.stream()
+      .<Function<DSLContext, Query>>map(item -> dsl -> queryBuilder.apply(dsl, item))
+      .toList();
+  }
 
-        validateRecordsPersist(recordsLoadingErrors);
+  // every column is set, even when null, so that all the records render the same SQL and can be sent as one batch
+  private static Query insertRecordQuery(DSLContext dsl, RecordsLbRecord dbRecord) {
+    dbRecord.changed(true);
+    return dsl.insertInto(RECORDS_LB).set(dbRecord);
+  }
 
-        // batch insert raw records
-        dsl.loadInto(RAW_RECORDS_LB)
-          .batchAfter(250)
-          .commitAfter(1000)
-          .onDuplicateKeyUpdate()
-          .onErrorAbort()
-          .loadRecords(dbRawRecords)
-          .fieldsCorresponding()
-          .execute();
+  private static Query upsertRawRecordQuery(DSLContext dsl, RawRecordsLbRecord dbRecord) {
+    dbRecord.changed(true);
+    return dsl.insertInto(RAW_RECORDS_LB)
+      .set(dbRecord)
+      .onConflict(RAW_RECORDS_LB.ID)
+      .doUpdate()
+      .set(RAW_RECORDS_LB.CONTENT, DSL.excluded(RAW_RECORDS_LB.CONTENT));
+  }
 
-        // batch insert parsed records
-        recordType.toLoaderOptionsStep(dsl)
-          .batchAfter(250)
-          .commitAfter(1000)
-          .onDuplicateKeyUpdate()
-          .onErrorAbort()
-          .loadRecords(dbParsedRecords)
-          .fieldsCorresponding()
-          .execute();
+  private static Query upsertErrorRecordQuery(DSLContext dsl, ErrorRecordsLbRecord dbRecord) {
+    dbRecord.changed(true);
+    return dsl.insertInto(ERROR_RECORDS_LB)
+      .set(dbRecord)
+      .onConflict(ERROR_RECORDS_LB.ID)
+      .doUpdate()
+      .set(ERROR_RECORDS_LB.CONTENT, DSL.excluded(ERROR_RECORDS_LB.CONTENT))
+      .set(ERROR_RECORDS_LB.DESCRIPTION, DSL.excluded(ERROR_RECORDS_LB.DESCRIPTION));
+  }
 
-        if (!dbErrorRecords.isEmpty()) {
-          // batch insert error records
-          dsl.loadInto(ERROR_RECORDS_LB)
-            .batchAfter(250)
-            .commitAfter(1000)
-            .onDuplicateKeyUpdate()
-            .onErrorAbort()
-            .loadRecords(dbErrorRecords)
-            .fieldsCorresponding()
-            .execute();
-        }
+  private Future<RecordsBatchResponse> saveRecords(RecordCollection recordCollection, String snapshotId, RecordType recordType,
+                                                   String tenantId) {
+    // the validation failures must be reported as a failed future, like the failures of the database
+    return Future.<Void>succeededFuture().compose(v -> {
+      Set<UUID> matchedIds = new HashSet<>();
+      List<RecordsLbRecord> dbRecords = new ArrayList<>();
+      List<RawRecordsLbRecord> dbRawRecords = new ArrayList<>();
+      List<org.jooq.Record> dbParsedRecords = new ArrayList<>();
+      List<ErrorRecordsLbRecord> dbErrorRecords = new ArrayList<>();
 
-        return new RecordsBatchResponse()
+      // make sure only one snapshot id
+      var snapshotIdsAreDifferent = recordCollection.getRecords().stream()
+        .anyMatch(r -> !Objects.equals(snapshotId, r.getSnapshotId()));
+      if (snapshotIdsAreDifferent) {
+        throw new BadRequestException("Batch record collection only supports single snapshot");
+      }
+
+      List<String> errorMessages = validateAndExtractDatabasePersistRecords(recordCollection.getRecords(), recordType,
+        matchedIds, dbRecords, dbRawRecords, dbParsedRecords, dbErrorRecords);
+
+      return getQueryExecutor(tenantId).transaction(txQE -> validateSnapshot(txQE, UUID.fromString(snapshotId))
+        .compose(r -> persistDatabaseRecords(txQE, recordType, matchedIds, dbRecords, dbRawRecords, dbParsedRecords,
+          dbErrorRecords, true)))
+        .map(r -> new RecordsBatchResponse()
           .withRecords(recordCollection.getRecords())
           .withTotalRecords(recordCollection.getRecords().size())
-          .withErrorMessages(errorMessages);
-      });
-    } catch (DuplicateEventException e) {
-      LOG.info("saveRecords:: Skipped saving records due to duplicate event: {}", e.getMessage());
-      throw e;
-    } catch (SQLException | DataAccessException ex) {
-      LOG.warn("saveRecords:: Failed to save records", ex);
-      Throwable throwable = ex.getCause() != null ? ex.getCause() : ex;
-      throw new RecordUpdateException(throwable);
-    }
+          .withErrorMessages(errorMessages));
+    }).recover(e -> {
+      if (e instanceof DuplicateEventException) {
+        LOG.info("saveRecords:: Skipped saving records due to duplicate event: {}", e.getMessage());
+        return Future.failedFuture(e);
+      }
+      if (e instanceof PgException) {
+        LOG.warn("saveRecords:: Failed to save records", e);
+        return Future.failedFuture(new RecordUpdateException(e));
+      }
+      return Future.failedFuture(e);
+    });
   }
 
   private List<String> validateAndExtractDatabasePersistRecords(List<Record> records,
@@ -1138,14 +1083,17 @@ public class RecordDaoImpl implements RecordDao {
     return errorMessages;
   }
 
-  private void validateRecordsPersist(List<LoaderError> recordsLoadingErrors) {
-    recordsLoadingErrors.forEach(error -> {
-      if (error.exception().sqlState().equals(UNIQUE_VIOLATION_SQL_STATE)) {
-        throw new DuplicateEventException("SQL Unique constraint violation prevented repeatedly saving the record");
-      }
-      LOG.warn("validateRecordsPersist:: Error occurred on batch execution: {}", error.exception().getCause().getMessage());
-      LOG.debug("validateRecordsPersist:: Failed to execute statement from batch: {}", error.query());
-    });
+  /**
+   * A unique constraint violation while saving the records means the same records were saved already, which
+   * is reported as {@link DuplicateEventException}. Any other failure is passed on.
+   */
+  private static Future<int[]> mapUniqueViolation(Throwable error) {
+    if (error instanceof PgException pgException && UNIQUE_VIOLATION_SQL_STATE.equals(pgException.getSqlState())) {
+      LOG.warn("mapUniqueViolation:: Unique constraint violation: {}", pgException.getMessage());
+      return Future.failedFuture(new DuplicateEventException(
+        "SQL Unique constraint violation prevented repeatedly saving the record"));
+    }
+    return Future.failedFuture(error);
   }
 
   private void validateRecordType(Record recordDto, RecordType recordType) {
@@ -1160,15 +1108,19 @@ public class RecordDaoImpl implements RecordDao {
     }
   }
 
-  private void validateSnapshot(UUID snapshotId, Configuration ctx) {
-    Optional<SnapshotsLbRecord> snapshot = DSL.using(ctx).selectFrom(SNAPSHOTS_LB)
-      .where(SNAPSHOTS_LB.ID.eq(snapshotId))
-      .fetchOptional();
-    if (snapshot.isPresent() && Objects.isNull(snapshot.get().getProcessingStartedDate())) {
-      throw new BadRequestException(format(SNAPSHOT_NOT_STARTED_MESSAGE_TEMPLATE, snapshot.get().getStatus()));
-    } else if (snapshot.isEmpty()) {
-      throw new NotFoundException(format(SNAPSHOT_NOT_FOUND_TEMPLATE, snapshotId));
-    }
+  private Future<Void> validateSnapshot(QueryExecutor queryExecutor, UUID snapshotId) {
+    return queryExecutor.execute(dsl -> dsl.selectFrom(SNAPSHOTS_LB).where(SNAPSHOTS_LB.ID.eq(snapshotId)))
+      .map(rowSet -> {
+        if (rowSet.size() == 0) {
+          throw new NotFoundException(format(SNAPSHOT_NOT_FOUND_TEMPLATE, snapshotId));
+        }
+        Row snapshot = rowSet.iterator().next();
+        if (Objects.isNull(snapshot.getOffsetDateTime(SNAPSHOTS_LB.PROCESSING_STARTED_DATE.getName()))) {
+          throw new BadRequestException(format(SNAPSHOT_NOT_STARTED_MESSAGE_TEMPLATE,
+            snapshot.getString(SNAPSHOTS_LB.STATUS.getName())));
+        }
+        return null;
+      });
   }
 
   @Override
@@ -1309,7 +1261,7 @@ public class RecordDaoImpl implements RecordDao {
     validateRecords(recordCollection.getRecords());
 
     return getRecordsByIds(recordCollection, tenantId)
-      .compose(oldRecords -> updateParsedRecordsInBatch(recordCollection, context, tenantId, recordsUpdated)
+      .compose(oldRecords -> updateParsedRecordsInBatch(recordCollection, tenantId, recordsUpdated)
         .onSuccess(response -> {
             Map<String, Record> recordIdToOldRecord = oldRecords.getRecords().stream()
               .collect(Collectors.toMap(
@@ -1326,69 +1278,53 @@ public class RecordDaoImpl implements RecordDao {
         ));
   }
 
-  private Future<ParsedRecordsBatchResponse> updateParsedRecordsInBatch(RecordCollection recordCollection, Context context,
+  private Future<ParsedRecordsBatchResponse> updateParsedRecordsInBatch(RecordCollection recordCollection,
                                                                         String tenantId, ArrayList<Record> recordsUpdated) {
-    return context.owner().executeBlocking(() ->
-      {
-        List<Record> records = new ArrayList<>();
-        List<String> errorMessages = new ArrayList<>();
+    List<Record> records = new ArrayList<>();
+    List<String> errorMessages = new ArrayList<>();
 
-        List<UpdateConditionStep<RecordsLbRecord>> recordUpdates = new ArrayList<>();
-        List<UpdateConditionStep<org.jooq.Record>> parsedRecordUpdates = new ArrayList<>();
+    List<Function<DSLContext, Query>> recordUpdates = new ArrayList<>();
+    List<Function<DSLContext, Query>> parsedRecordUpdates = new ArrayList<>();
 
-        Field<UUID> prtId = field(name(ID), UUID.class);
-        Field<JSONB> prtContent = field(name(CONTENT), JSONB.class);
+    recordCollection.getRecords().forEach(aRecord ->
+      formUpdateConditions(aRecord, records, recordUpdates, parsedRecordUpdates, errorMessages));
 
-        recordCollection.getRecords().forEach(aRecord ->
-          formUpdateConditions(aRecord, records, recordUpdates, parsedRecordUpdates, prtContent, prtId, errorMessages));
+    List<Record> processedRecords = recordCollection.getRecords();
 
-        List<Record> processedRecords = recordCollection.getRecords();
-
-        try (Connection connection = getConnection(tenantId)) {
-          return DSL.using(connection).transactionResult(ctx -> {
-            DSLContext dsl = DSL.using(ctx);
-
-            // update records
-            int[] recordUpdateResults = dsl.batch(recordUpdates).execute();
-
-            // check record update results
-            for (int i = 0; i < recordUpdateResults.length; i++) {
-              int result = recordUpdateResults[i];
-              if (result == 0) {
-                errorMessages.add(format("Record with id %s was not updated", records.get(i).getId()));
-              }
+    return getQueryExecutor(tenantId).transaction(txQE -> txQE.executeBatch(recordUpdates)
+        .compose(recordUpdateResults -> {
+          // check record update results
+          for (int i = 0; i < recordUpdateResults.length; i++) {
+            if (recordUpdateResults[i] == 0) {
+              errorMessages.add(format("Record with id %s was not updated", records.get(i).getId()));
             }
-
-            // update parsed records
-            int[] parsedRecordUpdateResults = dsl.batch(parsedRecordUpdates).execute();
-
-            // check parsed record update results
-            for (int i = 0; i < parsedRecordUpdateResults.length; i++) {
-              int result = parsedRecordUpdateResults[i];
-              var processedRecord = processedRecords.get(i);
-              if (result == 0) {
-                errorMessages.add(format("Parsed Record with id '%s' was not updated",
-                  processedRecord.getParsedRecord().getId()));
-              } else {
-                recordsUpdated.add(processedRecord);
-              }
+          }
+          return txQE.executeBatch(parsedRecordUpdates);
+        })
+        .map(parsedRecordUpdateResults -> {
+          // check parsed record update results
+          for (int i = 0; i < parsedRecordUpdateResults.length; i++) {
+            var processedRecord = processedRecords.get(i);
+            if (parsedRecordUpdateResults[i] == 0) {
+              errorMessages.add(format("Parsed Record with id '%s' was not updated",
+                processedRecord.getParsedRecord().getId()));
+            } else {
+              recordsUpdated.add(processedRecord);
             }
-
-            return new ParsedRecordsBatchResponse()
-              .withErrorMessages(errorMessages)
-              .withParsedRecords(recordsUpdated.stream().map(Record::getParsedRecord).toList())
-              .withTotalRecords(recordsUpdated.size());
-          });
-        }
-      },
-      false)
+          }
+          return new ParsedRecordsBatchResponse()
+            .withErrorMessages(errorMessages)
+            .withParsedRecords(recordsUpdated.stream().map(Record::getParsedRecord).toList())
+            .withTotalRecords(recordsUpdated.size());
+        }))
       .onSuccess(v -> LOG.debug("updateParsedRecords:: Parsed records update was successful"))
       .onFailure(e -> LOG.warn("updateParsedRecords:: Error during update of parsed records", e));
   }
 
-  private static void formUpdateConditions(Record aRecord, List<Record> records, List<UpdateConditionStep<RecordsLbRecord>> recordUpdates,
-                                           List<UpdateConditionStep<org.jooq.Record>> parsedRecordUpdates,
-                                           Field<JSONB> prtContent, Field<UUID> prtId, List<String> errorMessages) {
+  private static void formUpdateConditions(Record aRecord, List<Record> records,
+                                           List<Function<DSLContext, Query>> recordUpdates,
+                                           List<Function<DSLContext, Query>> parsedRecordUpdates,
+                                           List<String> errorMessages) {
     UpdateSetFirstStep<RecordsLbRecord> updateFirstStep = DSL.update(RECORDS_LB);
     UpdateSetMoreStep<RecordsLbRecord> updateStep = null;
 
@@ -1438,18 +1374,20 @@ public class RecordDaoImpl implements RecordDao {
     // only attempt update if has id and external values to update
     if (Objects.nonNull(updateStep) && Objects.nonNull(aRecord.getId())) {
       records.add(aRecord);
-      recordUpdates.add(updateStep.where(RECORDS_LB.ID.eq(UUID.fromString(aRecord.getId()))));
+      var recordUpdate = updateStep.where(RECORDS_LB.ID.eq(UUID.fromString(aRecord.getId())));
+      recordUpdates.add(dsl -> {
+        recordUpdate.attach(dsl.configuration());
+        return recordUpdate;
+      });
     }
 
     try {
       RecordType recordType = toRecordType(aRecord.getRecordType().name());
       recordType.formatRecord(aRecord);
 
-      parsedRecordUpdates.add(
-        DSL.update(table(name(recordType.getTableName())))
-          .set(prtContent, JSONB.valueOf(ParsedRecordDaoUtil.normalizeContent(aRecord.getParsedRecord())))
-          .where(prtId.eq(UUID.fromString(aRecord.getParsedRecord().getId())))
-      );
+      JsonObject content = ParsedRecordDaoUtil.normalize(aRecord.getParsedRecord().getContent());
+      UUID parsedRecordId = UUID.fromString(aRecord.getParsedRecord().getId());
+      parsedRecordUpdates.add(dsl -> ParsedRecordDaoUtil.updateQuery(dsl, recordType, parsedRecordId, content));
 
     } catch (Exception e) {
       errorMessages.add(format(INVALID_PARSED_RECORD_MESSAGE_TEMPLATE, aRecord.getId(), e.getMessage()));
@@ -1672,10 +1610,6 @@ public class RecordDaoImpl implements RecordDao {
 
   private Pool getCachedPool(String tenantId) {
     return postgresClientFactory.getCachedPool(tenantId);
-  }
-
-  private Connection getConnection(String tenantId) throws SQLException {
-    return postgresClientFactory.getConnection(tenantId);
   }
 
   private <T> Flowable<T> streamInTransaction(String tenantId, String sql, int fetchSize,
@@ -2003,6 +1937,10 @@ public class RecordDaoImpl implements RecordDao {
     return sourceRecord;
   }
 
+  private List<Record> toRecords(RowSet<Row> rowSet) {
+    return rowSet.stream().map(this::toRecord).collect(Collectors.toCollection(ArrayList::new));
+  }
+
   private Record toRecord(Row row) {
     Record recordDto = RecordDaoUtil.toRecord(row);
     RawRecord rawRecord = RawRecordDaoUtil.toJoinedRawRecord(row);
@@ -2027,24 +1965,6 @@ public class RecordDaoImpl implements RecordDao {
    */
   private static String recordKey(Record record) {
     return record.getMatchedId() != null ? record.getMatchedId() : record.getId();
-  }
-
-  private Record toRecord(org.jooq.Record dbRecord) {
-    Record recordDto = RecordDaoUtil.toRecord(dbRecord);
-    RawRecord rawRecord = RawRecordDaoUtil.toJoinedRawRecord(dbRecord);
-    if (Objects.nonNull(rawRecord.getContent())) {
-      recordDto.setRawRecord(rawRecord);
-    }
-
-    ParsedRecord parsedRecord = ParsedRecordDaoUtil.toJoinedParsedRecord(dbRecord);
-    if (Objects.nonNull(parsedRecord.getContent())) {
-      recordDto.setParsedRecord(parsedRecord);
-    }
-    ErrorRecord errorRecord = ErrorRecordDaoUtil.toJoinedErrorRecord(dbRecord);
-    if (Objects.nonNull(errorRecord.getContent())) {
-      recordDto.setErrorRecord(errorRecord);
-    }
-    return recordDto;
   }
 
   private StrippedParsedRecord toStrippedParsedRecord(Row row) {

@@ -1,21 +1,15 @@
 package org.folio.dao.util;
 
 import static org.folio.dao.util.RecordDaoUtil.filterRecordByType;
-import static org.folio.rest.jooq.Tables.EDIFACT_RECORDS_LB;
-import static org.folio.rest.jooq.Tables.MARC_RECORDS_LB;
 import static org.folio.rest.jooq.Tables.RECORDS_LB;
 
 import java.io.IOException;
 import java.util.Objects;
 import io.xlate.edi.stream.EDIStreamException;
 import org.jooq.Condition;
-import org.jooq.DSLContext;
-import org.jooq.LoaderOptionsStep;
 
 import org.folio.rest.jaxrs.model.ParsedRecord;
 import org.folio.rest.jaxrs.model.Record;
-import org.folio.rest.jooq.tables.records.EdifactRecordsLbRecord;
-import org.folio.rest.jooq.tables.records.MarcRecordsLbRecord;
 
 /**
  * Enum used to distingush table for parsed record and provide implementation
@@ -47,11 +41,6 @@ public enum RecordType implements ParsedRecordType {
     public org.jooq.Record toDatabaseRecord2(ParsedRecord parsedRecord) {
       return ParsedRecordDaoUtil.toDatabaseMarcRecord(parsedRecord);
     }
-
-    @Override
-    public LoaderOptionsStep<MarcRecordsLbRecord> toLoaderOptionsStep(DSLContext dsl) {
-      return dsl.loadInto(MARC_RECORDS_LB);
-    }
   },
 
   MARC_AUTHORITY("marc_records_lb") {
@@ -68,11 +57,6 @@ public enum RecordType implements ParsedRecordType {
     @Override
     public Condition getSourceRecordImplicitCondition() {
       return filterRecordByType(this.name()).and(RECORDS_LB.LEADER_RECORD_STATUS.isNotNull());
-    }
-
-    @Override
-    public LoaderOptionsStep<MarcRecordsLbRecord> toLoaderOptionsStep(DSLContext dsl) {
-      return dsl.loadInto(MARC_RECORDS_LB);
     }
 
     @Override
@@ -95,11 +79,6 @@ public enum RecordType implements ParsedRecordType {
     @Override
     public org.jooq.Record toDatabaseRecord2(ParsedRecord parsedRecord) {
       return ParsedRecordDaoUtil.toDatabaseMarcRecord(parsedRecord);
-    }
-
-    @Override
-    public LoaderOptionsStep<MarcRecordsLbRecord> toLoaderOptionsStep(DSLContext dsl) {
-      return dsl.loadInto(MARC_RECORDS_LB);
     }
 
     @Override
@@ -136,11 +115,6 @@ public enum RecordType implements ParsedRecordType {
     @Override
     public org.jooq.Record toDatabaseRecord2(ParsedRecord parsedRecord) {
       return ParsedRecordDaoUtil.toDatabaseEdifactRecord(parsedRecord);
-    }
-
-    @Override
-    public LoaderOptionsStep<EdifactRecordsLbRecord> toLoaderOptionsStep(DSLContext dsl) {
-      return dsl.loadInto(EDIFACT_RECORDS_LB);
     }
   };
 

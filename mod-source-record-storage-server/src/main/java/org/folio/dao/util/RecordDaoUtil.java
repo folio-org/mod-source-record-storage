@@ -325,48 +325,6 @@ public final class RecordDaoUtil {
       .withMetadata(toMetadata(row));
   }
 
-  /**
-   * Convert database query result {@link org.jooq.Record} to {@link Record}
-   *
-   * @param dbRecord query result record
-   * @return Record
-   */
-  public static Record toRecord(org.jooq.Record dbRecord) {
-    RecordsLb pojo = RecordMappers.getDbRecordToRecordsLbMapper().apply(dbRecord);
-    return asRecord(pojo);
-  }
-
-  private static Record asRecord(RecordsLb pojo) {
-    Record recordDto = new Record();
-    if (Objects.nonNull(pojo.getId())) {
-      recordDto.withId(pojo.getId().toString());
-    }
-    if (Objects.nonNull(pojo.getSnapshotId())) {
-      recordDto.withSnapshotId(pojo.getSnapshotId().toString());
-    }
-    if (Objects.nonNull(pojo.getMatchedId())) {
-      recordDto.withMatchedId(pojo.getMatchedId().toString());
-    }
-    if (Objects.nonNull(pojo.getRecordType())) {
-      recordDto.withRecordType(Record.RecordType.valueOf(pojo.getRecordType().toString()));
-    }
-    if (Objects.nonNull(pojo.getState())) {
-      recordDto.withState(State.valueOf(pojo.getState().toString()));
-    }
-
-    recordDto
-      .withOrder(pojo.getOrder())
-      .withGeneration(pojo.getGeneration())
-      .withLeaderRecordStatus(pojo.getLeaderRecordStatus())
-      .withDeleted(recordDto.getState().equals(State.DELETED)
-        || DELETED_LEADER_RECORD_STATUS.contains(recordDto.getLeaderRecordStatus()));
-
-    return recordDto
-      .withAdditionalInfo(toAdditionalInfo(pojo))
-      .withExternalIdsHolder(toExternalIdsHolder(pojo))
-      .withMetadata(toMetadata(pojo));
-  }
-
   public static StrippedParsedRecord toStrippedParsedRecord(Row row) {
     RecordsLb pojo = new RecordsLb()
       .setId(row.getUUID(RECORDS_LB.ID.getName()))

@@ -1,9 +1,11 @@
 package org.folio.consumers;
 
 import static org.folio.DataImportEventTypes.DI_ERROR;
+import static org.folio.dataimport.util.DataImportContextKeys.ERROR;
 import static org.folio.dataimport.util.DataImportHeaders.RECORD_ID;
 
 import io.vertx.core.Vertx;
+import java.util.Objects;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.folio.DataImportEventPayload;
@@ -32,10 +34,12 @@ public class DiErrorEventSender {
   }
 
   /**
-   * Switches the payload event type to DI_ERROR and publishes it asynchronously (fire and forget).
+   * Switches the payload event type to DI_ERROR, records the failure reason under the ERROR context key
+   * (so it reaches the import log) and publishes it asynchronously (fire and forget).
    */
-  public void send(DataImportEventPayload eventPayload) {
+  public void send(DataImportEventPayload eventPayload, Throwable cause) {
     eventPayload.setEventType(DI_ERROR.value());
+    eventPayload.getContext().put(ERROR, Objects.toString(cause.getMessage(), cause.getClass().getSimpleName()));
     vertx.setTimer(RETRY_DELAY_MS, timerId -> publish(eventPayload, 0));
   }
 

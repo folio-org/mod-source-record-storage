@@ -1,6 +1,7 @@
 package org.folio.consumers;
 
 import static org.apache.commons.lang3.StringUtils.EMPTY;
+import static org.folio.dataimport.util.DataImportContextKeys.ERROR;
 import static org.folio.dataimport.util.DataImportContextKeys.JOB_PROFILE_SNAPSHOT_ID;
 import static org.folio.dataimport.util.DataImportHeaders.CHUNK_ID;
 import static org.folio.dataimport.util.DataImportHeaders.JOB_EXECUTION_ID;
@@ -237,10 +238,11 @@ public class DataImportKafkaHandlerTest {
     })));
   }
 
-  private void verifyEventPublished(String eventType) {
+  private List<ConsumerRecord<String, String>> verifyEventPublished(String eventType) {
     String topicToObserve = formatToKafkaTopicName(eventType);
     List<ConsumerRecord<String, String>> observedEvents = observeKafkaEvents(topicToObserve);
     assertEquals(1, observedEvents.size());
+    return observedEvents;
   }
 
   private String formatToKafkaTopicName(String eventType) {
@@ -354,7 +356,10 @@ public class DataImportKafkaHandlerTest {
     future.onComplete(testContext.failing(error -> testContext.verify(() -> {
       assertThat(error).isInstanceOf(ProfileSnapshotNotFoundException.class);
       verify(mockedEventHandler, never()).handle(any(DataImportEventPayload.class));
-      verifyEventPublished(DI_ERROR.value());
+      var published = verifyEventPublished(DI_ERROR.value());
+      var publishedEvent = Json.decodeValue(published.getFirst().value(), Event.class);
+      var publishedPayload = Json.decodeValue(publishedEvent.getEventPayload(), DataImportEventPayload.class);
+      assertThat(publishedPayload.getContext()).containsEntry(ERROR, "not found");
       testContext.completeNow();
     })));
   }

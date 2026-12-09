@@ -134,7 +134,7 @@ public class DataImportKafkaHandler implements AsyncRecordHandler<String, byte[]
       .onFailure(e -> {
         printLogInfo(ERROR, format("handle:: Failed to get job profile snapshot with id '%s'", jobProfileSnapshotId), e,
           debugInfo);
-        diErrorEventSender.send(eventPayload);
+        diErrorEventSender.send(eventPayload, e);
       });
   }
 

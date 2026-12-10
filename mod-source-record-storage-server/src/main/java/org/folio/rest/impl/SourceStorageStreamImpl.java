@@ -3,19 +3,11 @@ package org.folio.rest.impl;
 import static io.vertx.core.http.HttpHeaders.CONNECTION;
 import static io.vertx.core.http.HttpHeaders.CONTENT_TYPE;
 
-import static org.folio.dao.util.RecordDaoUtil.filterRecordByDeleted;
-import static org.folio.dao.util.RecordDaoUtil.filterRecordByExternalHrid;
-import static org.folio.dao.util.RecordDaoUtil.filterRecordByExternalId;
-import static org.folio.dao.util.RecordDaoUtil.filterRecordByLeaderRecordStatus;
-import static org.folio.dao.util.RecordDaoUtil.filterRecordByRecordId;
-import static org.folio.dao.util.RecordDaoUtil.filterRecordBySnapshotId;
-import static org.folio.dao.util.RecordDaoUtil.filterRecordByState;
-import static org.folio.dao.util.RecordDaoUtil.filterRecordBySuppressFromDiscovery;
-import static org.folio.dao.util.RecordDaoUtil.filterRecordByUpdatedDateRange;
-import static org.folio.dao.util.RecordDaoUtil.toRecordOrderFields;
 import static org.folio.rest.util.QueryParamUtil.firstNonEmpty;
 import static org.folio.rest.util.QueryParamUtil.toRecordType;
 
+import org.folio.dao.RecordFilter;
+import org.folio.dao.RecordSort;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -39,8 +31,6 @@ import io.vertx.sqlclient.Row;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.jooq.Condition;
-import org.jooq.OrderField;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import org.folio.dataimport.util.ExceptionHelper;
@@ -73,10 +63,10 @@ public class SourceStorageStreamImpl implements SourceStorageStream {
                                             Map<String, String> okapiHeaders,
                                             Handler<AsyncResult<Response>> asyncResultHandler, Context vertxContext) {
     HttpServerResponse response = prepareStreamResponse(routingContext);
-    Condition condition = filterRecordBySnapshotId(snapshotId).and(filterRecordByState(state));
-    List<OrderField<?>> orderFields = toRecordOrderFields(orderBy, true);
+    RecordFilter filter = RecordFilter.all().withSnapshotId(snapshotId).withState(state);
+    RecordSort sort = RecordSort.parse(orderBy, true);
     Flowable<Buffer> flowable = recordService
-      .streamRecords(condition, toRecordType(recordType), orderFields, offset, limit, tenantId)
+      .streamRecords(filter, toRecordType(recordType), sort, offset, limit, tenantId)
       .map(Json::encodeToBuffer)
       .map(buffer -> buffer.appendString(StringUtils.LF));
     processStream(response, flowable, cause -> {
@@ -94,17 +84,18 @@ public class SourceStorageStreamImpl implements SourceStorageStream {
                                                   RoutingContext routingContext, Map<String, String> okapiHeaders,
                                                   Handler<AsyncResult<Response>> asyncResultHandler, Context vertxContext) {
     HttpServerResponse response = prepareStreamResponse(routingContext);
-    Condition condition = filterRecordByRecordId(recordId)
-      .and(filterRecordBySnapshotId(snapshotId))
-      .and(filterRecordByExternalId(firstNonEmpty(externalId, instanceId, holdingsId)))
-      .and(filterRecordByExternalHrid(firstNonEmpty(externalHrid, instanceHrid, holdingsHrid)))
-      .and(filterRecordBySuppressFromDiscovery(suppressFromDiscovery))
-      .and(filterRecordByDeleted(deleted))
-      .and(filterRecordByLeaderRecordStatus(leaderRecordStatus))
-      .and(filterRecordByUpdatedDateRange(updatedAfter, updatedBefore));
-    List<OrderField<?>> orderFields = toRecordOrderFields(orderBy, true);
+    RecordFilter filter = RecordFilter.all()
+      .withRecordId(recordId)
+      .withSnapshotId(snapshotId)
+      .withExternalId(firstNonEmpty(externalId, instanceId, holdingsId))
+      .withExternalHrid(firstNonEmpty(externalHrid, instanceHrid, holdingsHrid))
+      .withSuppressFromDiscovery(suppressFromDiscovery)
+      .withDeleted(deleted)
+      .withLeaderRecordStatus(leaderRecordStatus)
+      .withUpdatedDateRange(updatedAfter, updatedBefore);
+    RecordSort sort = RecordSort.parse(orderBy, true);
     Flowable<Buffer> flowable = recordService
-      .streamSourceRecords(condition, toRecordType(recordType), orderFields, offset, limit, tenantId)
+      .streamSourceRecords(filter, toRecordType(recordType), sort, offset, limit, tenantId)
       .map(Json::encodeToBuffer)
       .map(buffer -> buffer.appendString(StringUtils.LF));
     processStream(response, flowable, cause -> {

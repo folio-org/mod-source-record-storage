@@ -1,6 +1,5 @@
 package org.folio.services;
 
-import static org.folio.rest.jooq.Tables.SNAPSHOTS_LB;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -12,9 +11,10 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
+import org.folio.dao.SnapshotSort;
+import org.folio.dao.SnapshotFilter;
 import io.vertx.core.Future;
 import io.vertx.junit5.VertxTestContext;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -26,9 +26,6 @@ import org.folio.rest.jaxrs.model.Snapshot;
 import org.folio.rest.jaxrs.model.Snapshot.Status;
 import org.folio.rest.jaxrs.model.SnapshotCollection;
 import org.folio.rest.jooq.enums.JobExecutionStatus;
-import org.jooq.Condition;
-import org.jooq.OrderField;
-import org.jooq.SortOrder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -69,10 +66,9 @@ public class SnapshotServiceTest extends AbstractLBServiceTest {
         testContext.failNow(batch.cause());
         return;
       }
-      Condition condition = SNAPSHOTS_LB.STATUS.eq(JobExecutionStatus.PROCESSING_IN_PROGRESS);
-      List<OrderField<?>> orderFields = new ArrayList<>();
-      orderFields.add(SNAPSHOTS_LB.PROCESSING_STARTED_DATE.sort(SortOrder.DESC));
-      snapshotService.getSnapshots(condition, orderFields, 0, 2, TENANT_ID).onComplete(get -> {
+      SnapshotFilter filter = SnapshotFilter.all().withStatus(JobExecutionStatus.PROCESSING_IN_PROGRESS.name());
+      SnapshotSort sort = SnapshotSort.parse(List.of("processingStartedDate,DESC"), false);
+      snapshotService.getSnapshots(filter, sort, 0, 2, TENANT_ID).onComplete(get -> {
         if (get.failed()) {
           testContext.failNow(get.cause());
           return;

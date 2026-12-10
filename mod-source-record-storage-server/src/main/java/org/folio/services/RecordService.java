@@ -1,9 +1,10 @@
 package org.folio.services;
 
+import org.folio.dao.RecordFilter;
+import org.folio.dao.RecordSort;
 import io.reactivex.Flowable;
 import io.vertx.core.Future;
 import io.vertx.sqlclient.Row;
-import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -23,36 +24,34 @@ import org.folio.rest.jaxrs.model.SourceRecordCollection;
 import org.folio.rest.jaxrs.model.StrippedParsedRecordCollection;
 import org.folio.rest.jooq.enums.RecordState;
 import org.folio.services.entities.RecordsModifierOperator;
-import org.jooq.Condition;
-import org.jooq.OrderField;
 
 public interface RecordService {
 
   /**
-   * Searches for {@link Record} by {@link Condition} and ordered by collection of {@link OrderField} with offset and limit
+   * Searches for {@link Record} by {@link RecordFilter} and {@link RecordSort} with offset and limit
    *
-   * @param condition   query where condition
+   * @param filter      filter of the records to search for
    * @param recordType  record type
-   * @param orderFields fields to order by
+   * @param sort        sort order
    * @param offset      starting index in a list of results
    * @param limit       limit of records for pagination
    * @param tenantId    tenant id
    * @return {@link Future} of {@link RecordCollection}
    */
-  Future<RecordCollection> getRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields, int offset, int limit, String tenantId);
+  Future<RecordCollection> getRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, String tenantId);
 
   /**
-   * Stream {@link Record} by {@link Condition} and ordered by collection of {@link OrderField} with offset and limit
+   * Stream {@link Record} by {@link RecordFilter} and {@link RecordSort} with offset and limit
    *
-   * @param condition   query where condition
+   * @param filter      filter of the records to search for
    * @param recordType  record type
-   * @param orderFields fields to order by
+   * @param sort        sort order
    * @param offset      starting index in a list of results
    * @param limit       limit of records for pagination
    * @param tenantId    tenant id
    * @return {@link Flowable} of {@link Record}
    */
-  Flowable<Record> streamRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields, int offset, int limit, String tenantId);
+  Flowable<Record> streamRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, String tenantId);
 
   /**
    * Searches for record by id
@@ -116,30 +115,30 @@ public interface RecordService {
   Future<Record> updateRecordGeneration(String matchedId, Record rec, Map<String, String> okapiHeaders);
 
   /**
-   * Searches for {@link SourceRecord} by {@link Condition} and ordered by order fields with offset and limit
+   * Searches for {@link SourceRecord} by {@link RecordFilter} and {@link RecordSort} with offset and limit
    *
-   * @param condition   query where condition
+   * @param filter      filter of the records to search for
    * @param recordType  record type
-   * @param orderFields fields to order by
+   * @param sort        sort order
    * @param offset      starting index in a list of results
    * @param limit       limit of records for pagination
    * @param tenantId    tenant id
    * @return future with {@link SourceRecordCollection}
    */
-  Future<SourceRecordCollection> getSourceRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields, int offset, int limit, String tenantId);
+  Future<SourceRecordCollection> getSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, String tenantId);
 
   /**
-   * Stream {@link SourceRecord} by {@link Condition} and ordered by order fields with offset and limit
+   * Stream {@link SourceRecord} by {@link RecordFilter} and {@link RecordSort} with offset and limit
    *
-   * @param condition   query where condition
+   * @param filter      filter of the records to search for
    * @param recordType  record type
-   * @param orderFields fields to order by
+   * @param sort        sort order
    * @param offset      starting index in a list of results
    * @param limit       limit of records for pagination
    * @param tenantId    tenant id
    * @return {@link Flowable} of {@link SourceRecord}
    */
-  Flowable<SourceRecord> streamSourceRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields, int offset, int limit, String tenantId);
+  Flowable<SourceRecord> streamSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, String tenantId);
 
   /**
    * Stream [instanceId, totalCount]  of the marc record by search expressions with offset and limit

@@ -1,6 +1,5 @@
 package org.folio.dao;
 
-import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -29,8 +28,10 @@ public class SnapshotDaoImpl implements SnapshotDao {
   }
 
   @Override
-  public Future<SnapshotCollection> getSnapshots(Condition condition, Collection<OrderField<?>> orderFields,
+  public Future<SnapshotCollection> getSnapshots(SnapshotFilter filter, SnapshotSort sort,
       int offset, int limit, String tenantId) {
+    Condition condition = filter.toCondition();
+    List<OrderField<?>> orderFields = sort.toOrderFields();
     return getQueryExecutor(tenantId).transaction(queryExecutor -> {
       SnapshotCollection snapshotCollection = new SnapshotCollection();
       return Future.all(

@@ -2,19 +2,17 @@ package org.folio.services;
 
 import static java.lang.String.format;
 import static org.folio.HttpStatus.HTTP_NO_CONTENT;
-import static org.folio.dao.util.RecordDaoUtil.filterRecordBySnapshotId;
 
+import org.folio.dao.RecordFilter;
+import org.folio.dao.RecordSort;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 import org.folio.dao.RecordDao;
-import org.folio.dao.util.RecordDaoUtil;
 import org.folio.dao.util.RecordType;
 import org.folio.dataimport.util.ConnectionParams;
 import org.folio.dataimport.util.RestUtil;
 import org.folio.rest.jaxrs.model.Record;
-import org.jooq.Condition;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -50,15 +48,15 @@ public class SnapshotRemovalServiceImpl implements SnapshotRemovalService {
   }
 
   private Future<Void> deleteInstancesBySnapshotId(String snapshotId, ConnectionParams params) {
-    Condition condition = filterRecordBySnapshotId(snapshotId);
-    return recordDao.executeInTransaction(queryExecutor -> RecordDaoUtil.countByCondition(queryExecutor, condition), params.getTenantId())
+    RecordFilter filter = RecordFilter.all().withSnapshotId(snapshotId);
+    return recordDao.countRecords(filter, params.getTenantId())
       .compose(totalRecords -> {
         int totalRequestedRecords = 0;
         Future<Void> future = Future.succeededFuture();
 
         while (totalRequestedRecords < totalRecords) {
           int offset = totalRequestedRecords;
-          future = future.compose(ar -> recordService.getRecords(condition, RecordType.MARC_BIB, Collections.emptyList(), offset, RECORDS_LIMIT, params.getTenantId()))
+          future = future.compose(ar -> recordService.getRecords(filter, RecordType.MARC_BIB, RecordSort.unsorted(), offset, RECORDS_LIMIT, params.getTenantId()))
             .compose(recordCollection -> deleteInstances(recordCollection.getRecords(), params));
           totalRequestedRecords += RECORDS_LIMIT;
         }

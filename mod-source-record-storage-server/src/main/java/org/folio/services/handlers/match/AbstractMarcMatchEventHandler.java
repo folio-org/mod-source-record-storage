@@ -1,5 +1,7 @@
 package org.folio.services.handlers.match;
 
+import org.folio.dao.RecordFilter;
+import org.folio.dao.RecordSort;
 import io.vertx.core.Future;
 import io.vertx.core.json.Json;
 import io.vertx.core.json.JsonArray;
@@ -29,7 +31,6 @@ import org.folio.rest.jaxrs.model.ReactToType;
 import org.folio.rest.jaxrs.model.Record;
 import org.folio.rest.jaxrs.model.RecordCollection;
 import org.folio.services.util.TypeConnection;
-import org.jooq.Condition;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -42,11 +43,6 @@ import java.util.concurrent.CompletableFuture;
 import static java.lang.String.format;
 import static org.apache.commons.lang3.ObjectUtils.isNotEmpty;
 import static org.apache.commons.lang3.StringUtils.isEmpty;
-import static org.folio.dao.util.RecordDaoUtil.filterRecordByMultipleIds;
-import static org.folio.dao.util.RecordDaoUtil.filterRecordByExternalHrid;
-import static org.folio.dao.util.RecordDaoUtil.filterRecordByExternalId;
-import static org.folio.dao.util.RecordDaoUtil.filterRecordByRecordId;
-import static org.folio.dao.util.RecordDaoUtil.filterRecordByState;
 import static org.folio.dataimport.util.DataImportContextKeys.MULTI_MATCH_IDS;
 import static org.folio.dataimport.util.DataImportContextKeys.matchedEntityKey;
 import static org.folio.dataimport.util.DataImportHeaders.USER_ID;
@@ -220,19 +216,20 @@ public abstract class AbstractMarcMatchEventHandler implements EventHandler {
 
   /* Searches for {@link MatchField} in a separate record properties considering it is matched_id, external_id, or external_hrid */
   private Future<RecordCollection> processDefaultMatchField(MatchField matchField, List<String> matchedRecordIds, String tenantId) {
-    Condition condition = filterRecordByMultipleIds(matchedRecordIds)
-      .and(filterRecordByState(Record.State.ACTUAL.value()));
+    RecordFilter filter = RecordFilter.all()
+      .withIds(matchedRecordIds)
+      .withState(Record.State.ACTUAL.value());
 
     String valueAsString = getStringValue(matchField.getValue());
     if (matchField.isMatchedId()) {
-      condition = condition.and(filterRecordByRecordId(valueAsString));
+      filter = filter.withRecordId(valueAsString);
     } else if (matchField.isExternalId()) {
-      condition = condition.and(filterRecordByExternalId(valueAsString));
+      filter = filter.withExternalId(valueAsString);
     } else if (matchField.isExternalHrid()) {
-      condition = condition.and(filterRecordByExternalHrid(valueAsString));
+      filter = filter.withExternalHrid(valueAsString);
     }
     return recordDao.getRecords(
-      condition, typeConnection.getDbType(), new ArrayList<>(), 0, 2, tenantId);
+      filter, typeConnection.getDbType(), RecordSort.unsorted(), 0, 2, tenantId);
   }
 
   private String getStringValue(Value<?> value) {

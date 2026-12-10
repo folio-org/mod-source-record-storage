@@ -3,7 +3,6 @@ package org.folio.dao;
 import io.reactivex.Flowable;
 import io.vertx.core.Future;
 import io.vertx.sqlclient.Row;
-import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -32,7 +31,6 @@ import org.folio.services.util.TypeConnection;
 import org.folio.services.util.parser.ParseFieldsResult;
 import org.folio.services.util.parser.ParseLeaderResult;
 import org.jooq.Condition;
-import org.jooq.OrderField;
 
 /**
  * Data access object for {@link Record}
@@ -40,31 +38,31 @@ import org.jooq.OrderField;
 public interface RecordDao {
 
   /**
-   * Searches for {@link Record} by {@link Condition} and ordered by collection of {@link OrderField} with offset and limit
+   * Searches for {@link Record} by {@link RecordFilter} and {@link RecordSort} with offset and limit
    *
-   * @param condition   query where condition
+   * @param filter      filter of the records to search for
    * @param recordType  record type
-   * @param orderFields fields to order by
+   * @param sort        sort order
    * @param offset      starting index in a list of results
    * @param limit       limit of records for pagination
    * @param tenantId    tenant id
    * @return {@link Future} of {@link RecordCollection}
    */
-  Future<RecordCollection> getRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields, int offset, int limit, String tenantId);
+  Future<RecordCollection> getRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, String tenantId);
 
   /**
-   * Searches for {@link Record} by {@link Condition} and ordered by collection of {@link OrderField} with offset and limit
+   * Searches for {@link Record} by {@link RecordFilter} and {@link RecordSort} with offset and limit
    *
-   * @param condition        query where condition
+   * @param filter           filter of the records to search for
    * @param recordType       record type
-   * @param orderFields      fields to order by
+   * @param sort             sort order
    * @param offset           starting index in a list of results
    * @param limit            limit of records for pagination
    * @param returnTotalCount indicates that total records count should/shouldn't be calculated and returned within {@link RecordCollection#totalRecords}
    * @param tenantId         tenant id
    * @return {@link Future} of {@link RecordCollection}
    */
-  Future<RecordCollection> getRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields, int offset, int limit, boolean returnTotalCount, String tenantId);
+  Future<RecordCollection> getRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, boolean returnTotalCount, String tenantId);
 
   /**
    * Searches for records by {@link Condition} with only {@link ParsedRecord} content
@@ -113,17 +111,17 @@ public interface RecordDao {
                                                                     int offset, int limit, String tenantId);
 
   /**
-   * Streams {@link Record} by {@link Condition} and ordered by collection of {@link OrderField}
+   * Streams {@link Record} by {@link RecordFilter} and {@link RecordSort}
    *
-   * @param condition   query where condition
+   * @param filter      filter of the records to search for
    * @param recordType  record type
-   * @param orderFields fields to order by
+   * @param sort        sort order
    * @param offset      starting index in a list of results
    * @param limit       limit of records
    * @param tenantId    tenant id
    * @return {@link Flowable} of {@link Record}
    */
-  Flowable<Record> streamRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields, int offset, int limit, String tenantId);
+  Flowable<Record> streamRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, String tenantId);
 
 
   /**
@@ -290,30 +288,30 @@ public interface RecordDao {
   Future<Optional<Record>> getRecordByExternalId(QueryExecutor queryExecutor, String externalId, IdType idType);
 
   /**
-   * Searches for {@link SourceRecord} by {@link Condition} and ordered by order fields with offset and limit
+   * Searches for {@link SourceRecord} by {@link RecordFilter} and {@link RecordSort} with offset and limit
    *
-   * @param condition   query where condition
+   * @param filter      filter of the records to search for
    * @param recordType  record type
-   * @param orderFields fields to order by
+   * @param sort        sort order
    * @param offset      starting index in a list of results
    * @param limit       limit of records for pagination
    * @param tenantId    tenant id
    * @return future with {@link SourceRecordCollection}
    */
-  Future<SourceRecordCollection> getSourceRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields, int offset, int limit, String tenantId);
+  Future<SourceRecordCollection> getSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, String tenantId);
 
   /**
-   * Stream {@link SourceRecord} by {@link Condition} and ordered by order fields with offset and limit
+   * Stream {@link SourceRecord} by {@link RecordFilter} and {@link RecordSort} with offset and limit
    *
-   * @param condition   query where condition
+   * @param filter      filter of the records to search for
    * @param recordType  record type
-   * @param orderFields fields to order by
+   * @param sort        sort order
    * @param offset      starting index in a list of results
    * @param limit       limit of records for pagination
    * @param tenantId    tenant id
    * @return {@link Flowable} of {@link SourceRecord}
    */
-  Flowable<SourceRecord> streamSourceRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields, int offset, int limit, String tenantId);
+  Flowable<SourceRecord> streamSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, String tenantId);
 
   /**
    * Searches for {@link SourceRecord} where id in a list of ids defined by external id type. i.e. INSTANCE or RECORD
@@ -426,6 +424,15 @@ public interface RecordDao {
    * @return future with true if succeeded
    */
   Future<Boolean> updateSuppressFromDiscoveryForRecord(String id, IdType idType, Boolean suppress, String tenantId);
+
+  /**
+   * Counts {@link Record}s matching the filter
+   *
+   * @param filter   filter of the records to count
+   * @param tenantId tenant id
+   * @return future with the number of records
+   */
+  Future<Integer> countRecords(RecordFilter filter, String tenantId);
 
   /**
    * Execute action within transaction.

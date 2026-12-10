@@ -57,7 +57,6 @@ import io.vertx.reactivex.sqlclient.SqlConnection;
 import io.vertx.reactivex.sqlclient.Transaction;
 import io.vertx.sqlclient.Row;
 
-import java.io.IOException;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -246,13 +245,15 @@ public class RecordDaoImpl implements RecordDao {
   }
 
   @Override
-  public Future<RecordCollection> getRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields, int offset, int limit, String tenantId) {
-    return getRecords(condition, recordType, orderFields, offset, limit, true, tenantId);
+  public Future<RecordCollection> getRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, String tenantId) {
+    return getRecords(filter, recordType, sort, offset, limit, true, tenantId);
   }
 
   @Override
-  public Future<RecordCollection> getRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields,
+  public Future<RecordCollection> getRecords(RecordFilter filter, RecordType recordType, RecordSort sort,
                                              int offset, int limit, boolean returnTotalCount, String tenantId) {
+    Condition condition = filter.toCondition();
+    List<OrderField<?>> orderFields = sort.toOrderFields();
     return getQueryExecutor(tenantId)
       .execute(dsl -> readRecords(dsl, condition, recordType, offset, limit, returnTotalCount, orderFields))
       .map(rowSet -> toRecordCollectionWithLimitCheck(rowSet, limit));
@@ -431,7 +432,14 @@ public class RecordDaoImpl implements RecordDao {
   }
 
   @Override
-  public Flowable<Record> streamRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields, int offset, int limit, String tenantId) {
+  public Future<Integer> countRecords(RecordFilter filter, String tenantId) {
+    return RecordDaoUtil.countByCondition(getQueryExecutor(tenantId), filter.toCondition());
+  }
+
+  @Override
+  public Flowable<Record> streamRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, String tenantId) {
+    Condition condition = filter.toCondition();
+    List<OrderField<?>> orderFields = sort.toOrderFields();
     Name prt = name(recordType.getTableName());
     String sql = DSL.select(getAllRecordFields(prt))
       .from(RECORDS_LB)
@@ -1135,7 +1143,9 @@ public class RecordDaoImpl implements RecordDao {
   }
 
   @Override
-  public Future<SourceRecordCollection> getSourceRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields, int offset, int limit, String tenantId) {
+  public Future<SourceRecordCollection> getSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, String tenantId) {
+    Condition condition = filter.toCondition();
+    List<OrderField<?>> orderFields = sort.toOrderFields();
     Name cte = name(CTE);
     Name prt = name(recordType.getTableName());
     return getQueryExecutor(tenantId).execute(dsl -> dsl
@@ -1154,7 +1164,9 @@ public class RecordDaoImpl implements RecordDao {
   }
 
   @Override
-  public Flowable<SourceRecord> streamSourceRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields, int offset, int limit, String tenantId) {
+  public Flowable<SourceRecord> streamSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, String tenantId) {
+    Condition condition = filter.toCondition();
+    List<OrderField<?>> orderFields = sort.toOrderFields();
     Name prt = name(recordType.getTableName());
     String sql = DSL.select(getRecordFields(prt))
       .from(RECORDS_LB)
@@ -1571,7 +1583,7 @@ public class RecordDaoImpl implements RecordDao {
 
   private Future<Void> updateMarcAuthorityRecordsStateAsDeleted(String matchedId, String tenantId) {
     Condition condition = RECORDS_LB.MATCHED_ID.eq(UUID.fromString(matchedId));
-    return getQueryExecutor(tenantId).transaction(queryExecutor -> getRecords(condition, RecordType.MARC_AUTHORITY, new ArrayList<>(), 0, RECORDS_LIMIT, tenantId)
+    return getQueryExecutor(tenantId).transaction(queryExecutor -> getRecords(RecordFilter.of(condition), RecordType.MARC_AUTHORITY, RecordSort.unsorted(), 0, RECORDS_LIMIT, tenantId)
       .compose(recordCollection -> {
         List<Future<Record>> futures = recordCollection.getRecords().stream()
           .map(recordToUpdate -> updateMarcAuthorityRecordWithDeletedState(queryExecutor, ensureRecordForeignKeys(recordToUpdate)))
@@ -1798,7 +1810,7 @@ public class RecordDaoImpl implements RecordDao {
   private Future<RecordCollection> getRecordsByIds(RecordCollection recordCollection, String tenantId) {
     Condition condition = RECORDS_LB.ID.in(recordCollection.getRecords().stream().map(Record::getId).toList());
     var recordType = ParsedRecordDaoUtil.toRecordType(recordCollection.getRecords().getFirst());
-    return getRecords(condition, recordType, new ArrayList<>(), 0, recordCollection.getTotalRecords(), tenantId);
+    return getRecords(RecordFilter.of(condition), recordType, RecordSort.unsorted(), 0, recordCollection.getTotalRecords(), tenantId);
   }
 
   private Future<Record> updateExternalIdsForRecord(QueryExecutor queryExecutor, Record aRecord) {

@@ -17,6 +17,8 @@ import static org.folio.services.util.AdditionalFieldsUtil.addFieldToMarcRecord;
 import static org.folio.services.util.AdditionalFieldsUtil.getFieldFromMarcRecord;
 import static org.folio.services.util.AdditionalFieldsUtil.getValueFromControlledField;
 
+import org.folio.dao.RecordFilter;
+import org.folio.dao.RecordSort;
 import io.reactivex.Flowable;
 import io.vertx.core.AsyncResult;
 import io.vertx.core.Future;
@@ -27,7 +29,6 @@ import io.vertx.pgclient.PgException;
 import io.vertx.sqlclient.Row;
 
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -84,8 +85,6 @@ import org.folio.services.util.TypeConnection;
 import org.folio.services.util.parser.ParseFieldsResult;
 import org.folio.services.util.parser.ParseLeaderResult;
 import org.folio.services.util.parser.SearchExpressionParser;
-import org.jooq.Condition;
-import org.jooq.OrderField;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -118,14 +117,14 @@ public class RecordServiceImpl implements RecordService {
   }
 
   @Override
-  public Future<RecordCollection> getRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields, int offset,
+  public Future<RecordCollection> getRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset,
                                              int limit, String tenantId) {
-    return recordDao.getRecords(condition, recordType, orderFields, offset, limit, tenantId);
+    return recordDao.getRecords(filter, recordType, sort, offset, limit, tenantId);
   }
 
   @Override
-  public Flowable<Record> streamRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields, int offset, int limit, String tenantId) {
-    return recordDao.streamRecords(condition, recordType, orderFields, offset, limit, tenantId);
+  public Flowable<Record> streamRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, String tenantId) {
+    return recordDao.streamRecords(filter, recordType, sort, offset, limit, tenantId);
   }
 
   @Override
@@ -296,14 +295,14 @@ public class RecordServiceImpl implements RecordService {
   }
 
   @Override
-  public Future<SourceRecordCollection> getSourceRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields,
+  public Future<SourceRecordCollection> getSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort,
                                                          int offset, int limit, String tenantId) {
-    return recordDao.getSourceRecords(condition, recordType, orderFields, offset, limit, tenantId);
+    return recordDao.getSourceRecords(filter, recordType, sort, offset, limit, tenantId);
   }
 
   @Override
-  public Flowable<SourceRecord> streamSourceRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields, int offset, int limit, String tenantId) {
-    return recordDao.streamSourceRecords(condition, recordType, orderFields, offset, limit, tenantId);
+  public Flowable<SourceRecord> streamSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, String tenantId) {
+    return recordDao.streamSourceRecords(filter, recordType, sort, offset, limit, tenantId);
   }
 
   @Override

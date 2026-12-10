@@ -4,8 +4,6 @@ import static java.lang.String.format;
 import static org.apache.commons.lang3.StringUtils.isEmpty;
 import static org.apache.commons.lang3.StringUtils.isNotEmpty;
 import static org.folio.dao.util.MarcUtil.reorderMarcRecordFields;
-import static org.folio.dao.util.RecordDaoUtil.filterRecordByExternalId;
-import static org.folio.dao.util.RecordDaoUtil.filterRecordByNotSnapshotId;
 import static org.folio.dataimport.util.DataImportContextKeys.CENTRAL_TENANT_ID;
 import static org.folio.dataimport.util.DataImportContextKeys.CENTRAL_TENANT_INSTANCE_UPDATED;
 import static org.folio.dataimport.util.DataImportHeaders.RECORD_ID;
@@ -24,6 +22,8 @@ import static org.folio.services.util.EventHandlingUtil.sendEventToKafka;
 import static org.folio.services.util.EventHandlingUtil.toOkapiHeaders;
 import static org.folio.services.util.RestUtil.retrieveOkapiConnectionParams;
 
+import org.folio.dao.RecordFilter;
+import org.folio.dao.RecordSort;
 import io.vertx.core.Future;
 import io.vertx.core.Promise;
 import io.vertx.core.json.Json;
@@ -61,7 +61,6 @@ import org.folio.services.SnapshotService;
 import org.folio.services.caches.MappingParametersSnapshotCache;
 import org.folio.services.exceptions.PostProcessingException;
 import org.folio.services.util.TypeConnection;
-import org.jooq.Condition;
 
 public abstract class AbstractPostProcessingEventHandler implements EventHandler {
 
@@ -254,10 +253,11 @@ public abstract class AbstractPostProcessingEventHandler implements EventHandler
   }
 
   private Future<Void> updatePreviousRecordsState(String externalId, String snapshotId, Map<String, String> okapiHeaders) {
-    Condition condition = filterRecordByNotSnapshotId(snapshotId)
-      .and(filterRecordByExternalId(externalId));
+    RecordFilter filter = RecordFilter.all()
+      .withoutSnapshotId(snapshotId)
+      .withExternalId(externalId);
 
-    return recordService.getRecords(condition, getDbType(), new ArrayList<>(), 0, 999,
+    return recordService.getRecords(filter, getDbType(), RecordSort.unsorted(), 0, 999,
       okapiHeaders.get(XOkapiHeaders.TENANT)).compose(recordCollection -> {
         Promise<Void> result = Promise.promise();
         @SuppressWarnings("squid:S3740")

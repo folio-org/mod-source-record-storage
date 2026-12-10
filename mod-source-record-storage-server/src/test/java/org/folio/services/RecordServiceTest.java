@@ -1,5 +1,6 @@
 package org.folio.services;
 
+import static org.folio.dao.QueryTestUtil.recordFilter;
 import static java.util.Comparator.comparing;
 import static org.folio.rest.jooq.Tables.RECORDS_LB;
 import static org.folio.services.RecordServiceImpl.INDICATOR;
@@ -19,6 +20,8 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
+import org.folio.dao.RecordSort;
+import org.folio.dao.RecordFilter;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.reactivex.Flowable;
@@ -73,8 +76,6 @@ import org.folio.services.domainevent.RecordDomainEventPublisher;
 import org.folio.services.exceptions.DuplicateRecordException;
 import org.folio.services.exceptions.RecordOptimisticLockingException;
 import org.jooq.Condition;
-import org.jooq.OrderField;
-import org.jooq.SortOrder;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -131,10 +132,9 @@ public class RecordServiceTest extends AbstractLBServiceTest {
     saveRecords(recordCollection.getRecords()).onComplete(batch -> {
       assertTrue(batch.succeeded());
       String snapshotId = "ee561342-3098-47a8-ab6e-0f3eba120b04";
-      Condition condition = RECORDS_LB.SNAPSHOT_ID.eq(UUID.fromString(snapshotId));
-      List<OrderField<?>> orderFields = new ArrayList<>();
-      orderFields.add(RECORDS_LB.ORDER.sort(SortOrder.ASC));
-      recordService.getRecords(condition, RecordType.MARC_BIB, orderFields, 1, 2, TENANT_ID).onComplete(get -> {
+      RecordFilter filter = RecordFilter.all().withSnapshotId(snapshotId);
+      RecordSort sort = RecordSort.parse(List.of("order,ASC"), false);
+      recordService.getRecords(filter, RecordType.MARC_BIB, sort, 1, 2, TENANT_ID).onComplete(get -> {
         assertTrue(get.succeeded());
         List<Record> expected = records.stream()
           .filter(r -> r.getRecordType().equals(Record.RecordType.MARC_BIB))
@@ -382,10 +382,9 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         testContext.failNow(batch.cause());
       }
       String snapshotId = "ee561342-3098-47a8-ab6e-0f3eba120b04";
-      Condition condition = RECORDS_LB.SNAPSHOT_ID.eq(UUID.fromString(snapshotId));
-      List<OrderField<?>> orderFields = new ArrayList<>();
-      orderFields.add(RECORDS_LB.ORDER.sort(SortOrder.ASC));
-      Flowable<Record> flowable = recordService.streamRecords(condition, RecordType.MARC_BIB, orderFields, 0, 10, TENANT_ID);
+      RecordFilter filter = RecordFilter.all().withSnapshotId(snapshotId);
+      RecordSort sort = RecordSort.parse(List.of("order,ASC"), false);
+      Flowable<Record> flowable = recordService.streamRecords(filter, RecordType.MARC_BIB, sort, 0, 10, TENANT_ID);
 
       List<Record> expected = records.stream()
         .filter(r -> r.getRecordType().equals(Record.RecordType.MARC_BIB))
@@ -420,9 +419,8 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         return;
       }
       String snapshotId = "ee561342-3098-47a8-ab6e-0f3eba120b04";
-      Condition condition = RECORDS_LB.SNAPSHOT_ID.eq(UUID.fromString(snapshotId));
-      List<OrderField<?>> orderFields = new ArrayList<>();
-      orderFields.add(RECORDS_LB.ORDER.sort(SortOrder.ASC));
+      RecordFilter filter = RecordFilter.all().withSnapshotId(snapshotId);
+      RecordSort sort = RecordSort.parse(List.of("order,ASC"), false);
 
       List<Record> expected = records.stream()
         .filter(r -> r.getRecordType().equals(Record.RecordType.MARC_BIB))
@@ -432,11 +430,11 @@ public class RecordServiceTest extends AbstractLBServiceTest {
 
       Flowable.range(0, 25)
         .concatMapSingle(ignored -> recordService
-          .streamRecords(condition, RecordType.MARC_BIB, orderFields, 0, 10, TENANT_ID)
+          .streamRecords(filter, RecordType.MARC_BIB, sort, 0, 10, TENANT_ID)
           .firstOrError())
         .ignoreElements()
         .andThen(recordService
-          .streamRecords(condition, RecordType.MARC_BIB, orderFields, 0, 10, TENANT_ID)
+          .streamRecords(filter, RecordType.MARC_BIB, sort, 0, 10, TENANT_ID)
           .toList())
         .subscribe(actual -> {
           assertEquals(expected.size(), actual.size());
@@ -450,18 +448,17 @@ public class RecordServiceTest extends AbstractLBServiceTest {
 
   @Test
   void shouldRollbackAndCloseWhenStreamRecordsQueryFails(VertxTestContext testContext) {
-    Condition badCondition = DSL.field("nonexistent_column").eq("value");
-    List<OrderField<?>> orderFields = new ArrayList<>();
-    orderFields.add(RECORDS_LB.ORDER.sort(SortOrder.ASC));
+    RecordFilter badFilter = recordFilter(DSL.field("nonexistent_column").eq("value"));
+    RecordSort sort = RecordSort.parse(List.of("order,ASC"), false);
 
     Flowable.range(0, 5)
       .concatMapCompletable(ignored -> recordService
-        .streamRecords(badCondition, RecordType.MARC_BIB, orderFields, 0, 10, TENANT_ID)
+        .streamRecords(badFilter, RecordType.MARC_BIB, sort, 0, 10, TENANT_ID)
         .ignoreElements()
         .onErrorComplete())
       .andThen(recordService
-        .streamRecords(RECORDS_LB.SNAPSHOT_ID.eq(UUID.fromString("ee561342-3098-47a8-ab6e-0f3eba120b04")),
-          RecordType.MARC_BIB, orderFields, 0, 10, TENANT_ID)
+        .streamRecords(RecordFilter.all().withSnapshotId("ee561342-3098-47a8-ab6e-0f3eba120b04"),
+          RecordType.MARC_BIB, sort, 0, 10, TENANT_ID)
         .ignoreElements())
       .subscribe(testContext::completeNow, testContext::failNow);
   }
@@ -1856,10 +1853,9 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         testContext.failNow(batch.cause());
         return;
       }
-      Condition condition = DSL.trueCondition();
-      List<OrderField<?>> orderFields = new ArrayList<>();
-      orderFields.add(RECORDS_LB.ID.sort(SortOrder.ASC));
-      recordService.getRecords(condition, RecordType.MARC_BIB, orderFields, 0, limit, TENANT_ID).onComplete(get -> {
+      RecordFilter filter = RecordFilter.all();
+      RecordSort sort = RecordSort.parse(List.of("id,ASC"), false);
+      recordService.getRecords(filter, RecordType.MARC_BIB, sort, 0, limit, TENANT_ID).onComplete(get -> {
         if (get.failed()) {
           testContext.failNow(get.cause());
           return;
@@ -1885,10 +1881,9 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         testContext.failNow(batch.cause());
         return;
       }
-      Condition condition = RECORDS_LB.SNAPSHOT_ID.eq(UUID.fromString(snapshotId));
-      List<OrderField<?>> orderFields = new ArrayList<>();
-      orderFields.add(RECORDS_LB.ORDER.sort(SortOrder.ASC));
-      recordService.getRecords(condition, parsedRecordType, orderFields, 0, 1, TENANT_ID).onComplete(get -> {
+      RecordFilter filter = RecordFilter.all().withSnapshotId(snapshotId);
+      RecordSort sort = RecordSort.parse(List.of("order,ASC"), false);
+      recordService.getRecords(filter, parsedRecordType, sort, 0, 1, TENANT_ID).onComplete(get -> {
         if (get.failed()) {
           testContext.failNow(get.cause());
           return;
@@ -1915,10 +1910,9 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         testContext.failNow(batch.cause());
         return;
       }
-      Condition condition = RECORDS_LB.CREATED_DATE.between(earliestDate, latestDate);
-      List<OrderField<?>> orderFields = new ArrayList<>();
-      orderFields.add(RECORDS_LB.ORDER.sort(SortOrder.ASC));
-      recordService.getRecords(condition, RecordType.MARC_BIB, orderFields, 0, 15, TENANT_ID).onComplete(get -> {
+      RecordFilter filter = recordFilter(RECORDS_LB.CREATED_DATE.between(earliestDate, latestDate));
+      RecordSort sort = RecordSort.parse(List.of("order,ASC"), false);
+      recordService.getRecords(filter, RecordType.MARC_BIB, sort, 0, 15, TENANT_ID).onComplete(get -> {
         if (get.failed()) {
           testContext.failNow(get.cause());
           return;
@@ -1944,10 +1938,9 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         testContext.failNow(batch.cause());
         return;
       }
-      Condition condition = RECORDS_LB.SNAPSHOT_ID.eq(UUID.fromString(snapshotId));
-      List<OrderField<?>> orderFields = new ArrayList<>();
-      orderFields.add(RECORDS_LB.ORDER.sort(SortOrder.ASC));
-      Flowable<Record> flowable = recordService.streamRecords(condition, parsedRecordType, orderFields, 0, 10, TENANT_ID);
+      RecordFilter filter = RecordFilter.all().withSnapshotId(snapshotId);
+      RecordSort sort = RecordSort.parse(List.of("order,ASC"), false);
+      Flowable<Record> flowable = recordService.streamRecords(filter, parsedRecordType, sort, 0, 10, TENANT_ID);
 
       List<Record> expected = records.stream()
         .filter(r -> r.getRecordType().equals(recordType))
@@ -2115,9 +2108,9 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         return;
       }
 
-      Condition condition = DSL.trueCondition();
-      List<OrderField<?>> orderFields = new ArrayList<>();
-      recordService.getSourceRecords(condition, parsedRecordType, orderFields, 0, 10, TENANT_ID).onComplete(get -> {
+      RecordFilter filter = RecordFilter.all();
+      RecordSort sort = RecordSort.unsorted();
+      recordService.getSourceRecords(filter, parsedRecordType, sort, 0, 10, TENANT_ID).onComplete(get -> {
         if (get.failed()) {
           testContext.failNow(get.cause());
           return;
@@ -2143,11 +2136,11 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         testContext.failNow(batch.cause());
         return;
       }
-      Condition condition = DSL.trueCondition();
-      List<OrderField<?>> orderFields = new ArrayList<>();
+      RecordFilter filter = RecordFilter.all();
+      RecordSort sort = RecordSort.unsorted();
 
       Flowable<SourceRecord> flowable = recordService
-        .streamSourceRecords(condition, parsedRecordType, orderFields, 0, 10, TENANT_ID);
+        .streamSourceRecords(filter, parsedRecordType, sort, 0, 10, TENANT_ID);
 
       List<SourceRecord> expected = records.stream()
         .filter(r -> r.getRecordType().equals(recordType))
@@ -2212,9 +2205,9 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         return;
       }
 
-      Condition condition = RECORDS_LB.CREATED_DATE.between(earliestDate, latestDate);
-      List<OrderField<?>> orderFields = new ArrayList<>();
-      recordService.getSourceRecords(condition, RecordType.MARC_BIB, orderFields, 0, 10, TENANT_ID).onComplete(get -> {
+      RecordFilter filter = recordFilter(RECORDS_LB.CREATED_DATE.between(earliestDate, latestDate));
+      RecordSort sort = RecordSort.unsorted();
+      recordService.getSourceRecords(filter, RecordType.MARC_BIB, sort, 0, 10, TENANT_ID).onComplete(get -> {
         if (get.failed()) {
           testContext.failNow(get.cause());
           return;
@@ -2467,9 +2460,9 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         testContext.failNow(batch.cause());
         return;
       }
-      Condition condition = RECORDS_LB.SNAPSHOT_ID.eq(UUID.fromString(snapshotId));
-      List<OrderField<?>> orderFields = new ArrayList<>();
-      recordDao.getRecords(condition, parsedRecordType, orderFields, 0, 10, TENANT_ID).onComplete(getBefore -> {
+      RecordFilter filter = RecordFilter.all().withSnapshotId(snapshotId);
+      RecordSort sort = RecordSort.unsorted();
+      recordDao.getRecords(filter, parsedRecordType, sort, 0, 10, TENANT_ID).onComplete(getBefore -> {
         if (getBefore.failed()) {
           testContext.failNow(getBefore.cause());
           return;
@@ -2486,7 +2479,7 @@ public class RecordServiceTest extends AbstractLBServiceTest {
             return;
           }
           assertTrue(delete.result());
-          recordDao.getRecords(condition, parsedRecordType, orderFields, 0, 10, TENANT_ID).onComplete(getAfter -> {
+          recordDao.getRecords(filter, parsedRecordType, sort, 0, 10, TENANT_ID).onComplete(getAfter -> {
             if (getAfter.failed()) {
               testContext.failNow(getAfter.cause());
               return;

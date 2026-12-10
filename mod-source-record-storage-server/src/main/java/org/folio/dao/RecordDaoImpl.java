@@ -29,19 +29,17 @@ import static org.folio.rest.util.QueryParamUtil.toRecordType;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-import io.reactivex.Completable;
-import io.reactivex.Flowable;
 import io.vertx.core.Context;
 import io.vertx.core.Future;
 import io.vertx.pgclient.PgException;
 import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
-import io.vertx.reactivex.sqlclient.Pool;
-import io.vertx.reactivex.sqlclient.PreparedStatement;
-import io.vertx.reactivex.sqlclient.RowStream;
-import io.vertx.reactivex.sqlclient.SqlConnection;
-import io.vertx.reactivex.sqlclient.Transaction;
 import io.vertx.sqlclient.Row;
+import io.vertx.core.streams.WriteStream;
+import io.vertx.sqlclient.Pool;
+import io.vertx.sqlclient.RowStream;
+import java.util.function.Supplier;
+import org.folio.dao.util.MappedWriteStream;
 
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -55,7 +53,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import javax.ws.rs.BadRequestException;
@@ -366,15 +363,14 @@ public class RecordDaoImpl implements RecordDao {
   }
 
   @Override
-  public Flowable<Record> streamRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset,
-                                        int limit, String tenantId) {
-    Sql sql = Sql.of("SELECT " + allRecordColumns(recordType) + " FROM " + RECORDS
-        + joinParsedRecords("LEFT", recordType) + JOIN_RAW_RECORDS + JOIN_ERROR_RECORDS)
-      .append(filter.toCondition().and(recordType.getRecordImplicitCondition()).toWhere())
-      .append(sort.toOrderBy().toSql())
-      .append(page(offset, limit));
-
-    return streamInTransaction(tenantId, sql, 1, row -> toRecord(toRow(row)));
+  public Future<Void> streamRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset,
+                                    int limit, String tenantId, WriteStream<Record> destination) {
+    return streamInTransaction(tenantId, () -> Sql.of("SELECT " + allRecordColumns(recordType) + " FROM " + RECORDS
+          + joinParsedRecords("LEFT", recordType) + JOIN_RAW_RECORDS + JOIN_ERROR_RECORDS)
+        .append(filter.toCondition().and(recordType.getRecordImplicitCondition()).toWhere())
+        .append(sort.toOrderBy().toSql())
+        .append(page(offset, limit)),
+      1, this::toRecord, destination);
   }
 
   private static void parseExpression(Expression expr, List<Expression> expressions) {
@@ -405,8 +401,9 @@ public class RecordDaoImpl implements RecordDao {
   }
 
   @Override
-  public Flowable<Row> streamMarcRecordIds(ParseLeaderResult parseLeaderResult, ParseFieldsResult parseFieldsResult,
-                                           RecordSearchParameters searchParameters, String tenantId) throws JSQLParserException {
+  public Future<Void> streamMarcRecordIds(ParseLeaderResult parseLeaderResult, ParseFieldsResult parseFieldsResult,
+                                          RecordSearchParameters searchParameters, String tenantId,
+                                          WriteStream<Row> destination) throws JSQLParserException {
     /* Building a search query */
     Sql searchQuery = Sql.of("SELECT " + quote(EXTERNAL_ID) + " FROM " + FILTERED_RECORDS);
     if (searchParameters.getOffset() != null) {
@@ -423,7 +420,7 @@ public class RecordDaoImpl implements RecordDao {
       .append(searchQuery)
       .append(") AS search RIGHT JOIN (" + countQuery + ") AS total ON TRUE");
     LOG.trace("streamMarcRecordIds:: SQL : {}", finalSql);
-    return streamInTransaction(tenantId, finalSql, 10000, this::toRow);
+    return streamInTransaction(tenantId, () -> finalSql, 10000, Function.identity(), destination);
   }
 
   private Sql buildFilteredRecordsQuery(ParseLeaderResult parseLeaderResult, ParseFieldsResult parseFieldsResult,
@@ -1049,15 +1046,15 @@ public class RecordDaoImpl implements RecordDao {
   }
 
   @Override
-  public Flowable<SourceRecord> streamSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort,
-                                                    int offset, int limit, String tenantId) {
-    Sql sql = Sql.of("SELECT " + recordColumns(recordType)
-        + " FROM " + RECORDS + joinParsedRecords("INNER", recordType))
-      .append(filter.toCondition().and(recordType.getSourceRecordImplicitCondition()).toWhere())
-      .append(sort.toOrderBy().toSql())
-      .append(page(offset, limit));
-
-    return streamInTransaction(tenantId, sql, 1, row -> toSourceRecord(toRow(row)));
+  public Future<Void> streamSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort,
+                                          int offset, int limit, String tenantId,
+                                          WriteStream<SourceRecord> destination) {
+    return streamInTransaction(tenantId, () -> Sql.of("SELECT " + recordColumns(recordType)
+          + " FROM " + RECORDS + joinParsedRecords("INNER", recordType))
+        .append(filter.toCondition().and(recordType.getSourceRecordImplicitCondition()).toWhere())
+        .append(sort.toOrderBy().toSql())
+        .append(page(offset, limit)),
+      1, this::toSourceRecord, destination);
   }
 
   @Override
@@ -1542,114 +1539,33 @@ public class RecordDaoImpl implements RecordDao {
   }
 
   private Pool getCachedPool(String tenantId) {
-    return postgresClientFactory.getCachedPool(tenantId);
+    return postgresClientFactory.getCachedPool(tenantId).getDelegate();
   }
 
-  private <T> Flowable<T> streamInTransaction(String tenantId, Sql sql, int fetchSize,
-                                              Function<io.vertx.reactivex.sqlclient.Row, T> mapper) {
-    return getCachedPool(tenantId)
-      .rxGetConnection()
-      .flatMapPublisher(conn -> conn.rxBegin()
-        .flatMapPublisher(tx -> conn.rxPrepare(sql.toPostgres())
-          .flatMapPublisher(stmt -> createStreamContext(conn, tx, stmt, fetchSize, sql.toTuple())
-            .flatMap(context -> context.flowable(mapper)))
-          // Handles prepare() failures directly, plus errors rethrown after createStreamContext()
-          // or StreamContext have already performed cleanup. Duplicate rollback/close attempts are
-          // tolerated because rollback/close errors are suppressed.
-          .onErrorResumeNext((Throwable error) -> rollbackTransactionAndClose(conn, tx)
-            .andThen(Flowable.error(error))))
-        // Catches begin failures (no transaction exists) and re-propagated errors from the
-        // inner chain (already cleaned up; close here is idempotent via onErrorComplete).
-        .onErrorResumeNext((Throwable error) -> conn.rxClose()
-          .onErrorComplete()
-          .andThen(Flowable.error(error))));
-  }
-
-  private Flowable<StreamContext> createStreamContext(SqlConnection conn, Transaction tx, PreparedStatement stmt,
-                                                      int fetchSize, io.vertx.sqlclient.Tuple params) {
-    try {
-      return Flowable.just(new StreamContext(conn, tx, stmt,
-        stmt.createStream(fetchSize, io.vertx.reactivex.sqlclient.Tuple.newInstance(params))));
-    } catch (RuntimeException error) {
-      return stmt.rxClose()
-        .onErrorComplete()
-        .andThen(rollbackTransactionAndClose(conn, tx))
-        .andThen(Flowable.<StreamContext>error(error));
-    }
-  }
-
-  private Completable rollbackTransactionAndClose(SqlConnection conn, Transaction tx) {
-    return tx.rxRollback()
-      .onErrorComplete()
-      .andThen(conn.rxClose().onErrorComplete());
-  }
-
-  private Row toRow(io.vertx.reactivex.sqlclient.Row row) {
-    return row.getDelegate();
-  }
-
-  private static final class StreamContext {
-
-    private static final Logger LOG = LogManager.getLogger();
-
-    private final SqlConnection connection;
-    private final Transaction transaction;
-    private final PreparedStatement statement;
-    private final RowStream<io.vertx.reactivex.sqlclient.Row> stream;
-    private final AtomicBoolean finished = new AtomicBoolean();
-
-    private StreamContext(SqlConnection connection, Transaction transaction, PreparedStatement statement,
-                          RowStream<io.vertx.reactivex.sqlclient.Row> stream) {
-      this.connection = connection;
-      this.transaction = transaction;
-      this.statement = statement;
-      this.stream = stream;
-    }
-
-    private <T> Flowable<T> flowable(Function<io.vertx.reactivex.sqlclient.Row, T> mapper) {
-      return stream.toFlowable()
-        .map(mapper::apply)
-        .concatWith(commitAndCloseOnce().andThen(Flowable.empty()))
-        .onErrorResumeNext((Throwable error) -> rollbackAndCloseOnce().andThen(Flowable.<T>error(error)))
-        .doOnCancel(() -> rollbackAndCloseOnce()
-          .subscribe(() -> {}, error -> LOG.warn("Error during cancel cleanup", error)));
-    }
-
-    private Completable commitAndCloseOnce() {
-      return Completable.defer(() -> {
-        if (!finished.compareAndSet(false, true)) {
-          return Completable.complete();
-        }
-        // Close on both paths — only one executes: error branch or success branch.
-        return transaction.rxCommit()
-          .onErrorResumeNext(error -> closeResources()
-            .andThen(Completable.error(error)))
-          .andThen(closeResources());
-      });
-    }
-
-    private Completable rollbackAndCloseOnce() {
-      return Completable.defer(() -> {
-        if (!finished.compareAndSet(false, true)) {
-          return Completable.complete();
-        }
-        // Stream close before rollback: the cursor must be quiesced before the
-        // owning transaction is rolled back. Cannot delegate to closeResources()
-        // because the rollback must be interleaved between stream and statement close.
-        return stream.rxClose()
-          .onErrorComplete()
-          .andThen(transaction.rxRollback().onErrorComplete())
-          .andThen(statement.rxClose().onErrorComplete())
-          .andThen(connection.rxClose().onErrorComplete());
-      });
-    }
-
-    private Completable closeResources() {
-      return stream.rxClose()
-        .onErrorComplete()
-        .andThen(statement.rxClose().onErrorComplete())
-        .andThen(connection.rxClose().onErrorComplete());
-    }
+  /**
+   * Streams the rows of a query to the destination through a cursor, which needs a transaction, and ends the
+   * destination when every row is written. When the query, the mapping of a row or a write fails, as when the client
+   * of a response goes away, the transaction is rolled back and the destination is not ended, so that the caller
+   * can report the failure.
+   *
+   * @param sql       the query, built when the stream starts, so that a failure to build it fails the stream
+   * @param fetchSize the number of rows read from the cursor at a time
+   * @return future completed when every row is written and the destination is ended
+   */
+  private <T> Future<Void> streamInTransaction(String tenantId, Supplier<Sql> sql, int fetchSize,
+                                               Function<Row, T> mapper, WriteStream<T> destination) {
+    return Future.<Void>succeededFuture()
+      .map(v -> sql.get())
+      .compose(query -> getCachedPool(tenantId).withTransaction(connection -> connection.prepare(query.toPostgres())
+        .compose(statement -> {
+          RowStream<Row> rows = statement.createStream(fetchSize, query.toTuple());
+          return rows.pipe()
+            .endOnFailure(false)
+            .to(new MappedWriteStream<>(destination, mapper))
+            // the cursor and the statement are closed before the transaction ends
+            .eventually(rows::close)
+            .eventually(statement::close);
+        })));
   }
 
   private Future<Optional<Record>> lookupAssociatedRecords(QueryExecutor queryExecutor, Optional<Record> record,

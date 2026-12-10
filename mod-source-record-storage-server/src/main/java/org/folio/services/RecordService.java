@@ -2,8 +2,8 @@ package org.folio.services;
 
 import org.folio.dao.RecordFilter;
 import org.folio.dao.RecordSort;
-import io.reactivex.Flowable;
 import io.vertx.core.Future;
+import io.vertx.core.streams.WriteStream;
 import io.vertx.sqlclient.Row;
 import java.util.List;
 import java.util.Map;
@@ -49,10 +49,12 @@ public interface RecordService {
    * @param offset      starting index in a list of results
    * @param limit       limit of records for pagination
    * @param tenantId    tenant id
-   * @return {@link Flowable} of {@link Record}
+   * @param destination where the records are written, it is ended when every record is written
+   * @return future completed when every record is written and the destination is ended; failed when the query or a
+   *         write fails, the destination is then not ended
    */
-  Flowable<Record> streamRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit,
-                                 String tenantId);
+  Future<Void> streamRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit,
+                             String tenantId, WriteStream<Record> destination);
 
   /**
    * Searches for record by id
@@ -138,18 +140,24 @@ public interface RecordService {
    * @param offset      starting index in a list of results
    * @param limit       limit of records for pagination
    * @param tenantId    tenant id
-   * @return {@link Flowable} of {@link SourceRecord}
+   * @param destination where the records are written, it is ended when every record is written
+   * @return future completed when every record is written and the destination is ended; failed when the query or a
+   *         write fails, the destination is then not ended
    */
-  Flowable<SourceRecord> streamSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset,
-                                             int limit, String tenantId);
+  Future<Void> streamSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset,
+                                   int limit, String tenantId, WriteStream<SourceRecord> destination);
 
   /**
    * Stream [instanceId, totalCount]  of the marc record by search expressions with offset and limit
    *
    * @param searchParameters params needed for search
-   * @return {@link Flowable} of {@link Record id}
+   * @param destination      where the rows are written, it is ended when every row is written
+   * @return future completed when every row is written and the destination is ended; failed when the search
+   *         expressions are missing or not valid, or when the query or a write fails, the destination is then not
+   *         ended
    */
-  Flowable<Row> streamMarcRecordIds(RecordSearchParameters searchParameters, String tenantId);
+  Future<Void> streamMarcRecordIds(RecordSearchParameters searchParameters, String tenantId,
+                                   WriteStream<Row> destination);
 
   /**
    * Searches for {@link SourceRecord} where id in a list of ids defined by id type. i.e. INSTANCE or RECORD

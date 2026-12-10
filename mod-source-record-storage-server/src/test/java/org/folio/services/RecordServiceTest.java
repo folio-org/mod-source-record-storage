@@ -26,7 +26,6 @@ import org.folio.dao.RecordSort;
 import org.folio.dao.RecordFilter;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.reactivex.Flowable;
 import io.vertx.core.CompositeFuture;
 import io.vertx.core.Future;
 import io.vertx.core.json.Json;
@@ -36,7 +35,6 @@ import io.vertx.junit5.VertxTestContext;
 import java.io.IOException;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -47,6 +45,8 @@ import javax.ws.rs.BadRequestException;
 import javax.ws.rs.NotFoundException;
 import org.folio.TestMocks;
 import org.folio.TestUtil;
+import java.util.function.Supplier;
+import org.folio.CollectingWriteStream;
 import org.folio.dao.RecordDao;
 import org.folio.dao.RecordDaoImpl;
 import org.folio.dao.util.FormatRecordException;
@@ -90,6 +90,12 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
 public class RecordServiceTest extends AbstractLBServiceTest {
+
+  private static final String STREAMED_SNAPSHOT_ID = "ee561342-3098-47a8-ab6e-0f3eba120b04";
+  /**
+   * More streams than the connections of the pool of a tenant.
+   */
+  private static final int MORE_STREAMS_THAN_CONNECTIONS = 25;
 
   private static final String MARC_BIB_RECORD_SNAPSHOT_ID = "d787a937-cc4b-49b3-85ef-35bcd643c689";
   private static final String MARC_AUTHORITY_RECORD_SNAPSHOT_ID = "ee561342-3098-47a8-ab6e-0f3eba120b04";
@@ -373,96 +379,73 @@ public class RecordServiceTest extends AbstractLBServiceTest {
     getRecordsBySnapshotId(testContext, "dcd898af-03bb-4b12-b8a6-f6a02e86459b", RecordType.EDIFACT, Record.RecordType.EDIFACT);
   }
 
+  @DisplayName("should stream the MARC bib records of a snapshot when they are requested by snapshot id")
   @Test
-  void shouldStreamMarcBibRecordsBySnapshotId(VertxTestContext testContext) {
-    List<Record> records = TestMocks.getRecords();
-    RecordCollection recordCollection = new RecordCollection()
-      .withRecords(records)
-      .withTotalRecords(records.size());
-    saveRecords(recordCollection.getRecords()).onComplete(batch -> {
-      if (batch.failed()) {
-        testContext.failNow(batch.cause());
-      }
-      String snapshotId = "ee561342-3098-47a8-ab6e-0f3eba120b04";
-      RecordFilter filter = RecordFilter.all().withSnapshotId(snapshotId);
-      RecordSort sort = RecordSort.parse(List.of("order,ASC"), false);
-      Flowable<Record> flowable = recordService.streamRecords(filter, RecordType.MARC_BIB, sort, 0, 10, TENANT_ID);
-
-      List<Record> expected = records.stream()
-        .filter(r -> r.getRecordType().equals(Record.RecordType.MARC_BIB))
-        .filter(r -> r.getSnapshotId().equals(snapshotId))
-        .sorted(comparing(Record::getOrder))
-        .toList();
-
-      List<Record> actual = new ArrayList<>();
-      flowable.doFinally(() -> {
-
-          assertEquals(expected.size(), actual.size());
-          compareRecords(expected.get(0), actual.get(0));
-          compareRecords(expected.get(1), actual.get(1));
-          compareRecords(expected.get(2), actual.get(2));
-
-          testContext.completeNow();
-
-        }).collect(() -> actual, List::add)
-        .subscribe();
-    });
+  void shouldStreamMarcBibRecords_whenRequestedBySnapshotId(VertxTestContext testContext) {
+    streamRecordsBySnapshotId(testContext, STREAMED_SNAPSHOT_ID, RecordType.MARC_BIB, Record.RecordType.MARC_BIB);
   }
 
+  @DisplayName("should fail the stream without ending the destination when a write fails")
   @Test
-  void shouldCloseStreamRecordsTransactionWhenSubscriberCancels(VertxTestContext testContext) {
-    List<Record> records = TestMocks.getRecords();
-    RecordCollection recordCollection = new RecordCollection()
-      .withRecords(records)
-      .withTotalRecords(records.size());
-    saveRecords(recordCollection.getRecords()).onComplete(batch -> {
-      if (batch.failed()) {
-        testContext.failNow(batch.cause());
-        return;
-      }
-      String snapshotId = "ee561342-3098-47a8-ab6e-0f3eba120b04";
-      RecordFilter filter = RecordFilter.all().withSnapshotId(snapshotId);
-      RecordSort sort = RecordSort.parse(List.of("order,ASC"), false);
-
-      List<Record> expected = records.stream()
-        .filter(r -> r.getRecordType().equals(Record.RecordType.MARC_BIB))
-        .filter(r -> r.getSnapshotId().equals(snapshotId))
-        .sorted(comparing(Record::getOrder))
-        .toList();
-
-      Flowable.range(0, 25)
-        .concatMapSingle(ignored -> recordService
-          .streamRecords(filter, RecordType.MARC_BIB, sort, 0, 10, TENANT_ID)
-          .firstOrError())
-        .ignoreElements()
-        .andThen(recordService
-          .streamRecords(filter, RecordType.MARC_BIB, sort, 0, 10, TENANT_ID)
-          .toList())
-        .subscribe(actual -> {
-          assertEquals(expected.size(), actual.size());
-          compareRecords(expected.get(0), actual.get(0));
-          compareRecords(expected.get(1), actual.get(1));
-          compareRecords(expected.get(2), actual.get(2));
-          testContext.completeNow();
-        }, testContext::failNow);
-    });
-  }
-
-  @Test
-  void shouldRollbackAndCloseWhenStreamRecordsQueryFails(VertxTestContext testContext) {
-    RecordFilter badFilter = recordFilter(SqlCondition.of("nonexistent_column = ?", "value"));
+  void shouldFailStreamWithoutEndingDestination_whenWriteFails(VertxTestContext testContext) {
+    // arrange
+    RecordFilter filter = RecordFilter.all().withSnapshotId(STREAMED_SNAPSHOT_ID);
     RecordSort sort = RecordSort.parse(List.of("order,ASC"), false);
+    CollectingWriteStream<Record> destination = CollectingWriteStream.failingAfter(1);
 
-    Flowable.range(0, 5)
-      .concatMapCompletable(ignored -> recordService
-        .streamRecords(badFilter, RecordType.MARC_BIB, sort, 0, 10, TENANT_ID)
-        .ignoreElements()
-        .onErrorComplete())
-      .andThen(recordService
-        .streamRecords(RecordFilter.all().withSnapshotId("ee561342-3098-47a8-ab6e-0f3eba120b04"),
-          RecordType.MARC_BIB, sort, 0, 10, TENANT_ID)
-        .ignoreElements())
-      .subscribe(testContext::completeNow, testContext::failNow);
+    // act
+    var result = saveRecords(TestMocks.getRecords())
+      .compose(saved -> recordService.streamRecords(filter, RecordType.MARC_BIB, sort, 0, 10, TENANT_ID, destination));
+
+    // assert
+    result.onComplete(testContext.failing(error -> testContext.verify(() -> {
+      assertThat(destination.items()).hasSize(1);
+      assertThat(destination.ended()).isFalse();
+      testContext.completeNow();
+    })));
+  }
+
+  @DisplayName("should release the connection of a stream when a write fails")
+  @Test
+  void shouldReleaseStreamConnection_whenWriteFails(VertxTestContext testContext) {
+    // arrange
+    RecordFilter filter = RecordFilter.all().withSnapshotId(STREAMED_SNAPSHOT_ID);
+    RecordSort sort = RecordSort.parse(List.of("order,ASC"), false);
+    CollectingWriteStream<Record> destination = CollectingWriteStream.collecting();
+
+    // act: a stream that kept its connection after its failure would leave no connection for the last one
+    var result = saveRecords(TestMocks.getRecords())
+      .compose(saved -> streamInSequence(MORE_STREAMS_THAN_CONNECTIONS, () -> recordService
+        .streamRecords(filter, RecordType.MARC_BIB, sort, 0, 10, TENANT_ID, CollectingWriteStream.failingAfter(1))))
+      .compose(v -> recordService.streamRecords(filter, RecordType.MARC_BIB, sort, 0, 10, TENANT_ID, destination));
+
+    // assert
+    result.onComplete(testContext.succeeding(v -> testContext.verify(() -> {
+      assertThat(destination.items()).hasSize(marcBibRecordsOfStreamedSnapshot().size());
+      assertThat(destination.ended()).isTrue();
+      testContext.completeNow();
+    })));
+  }
+
+  @DisplayName("should release the connection of a stream when its query fails")
+  @Test
+  void shouldReleaseStreamConnection_whenQueryFails(VertxTestContext testContext) {
+    // arrange
+    RecordFilter badFilter = recordFilter(SqlCondition.of("nonexistent_column = ?", "value"));
+    RecordFilter filter = RecordFilter.all().withSnapshotId(STREAMED_SNAPSHOT_ID);
+    RecordSort sort = RecordSort.parse(List.of("order,ASC"), false);
+    CollectingWriteStream<Record> destination = CollectingWriteStream.collecting();
+
+    // act: a stream that kept its connection after its failure would leave no connection for the last one
+    var result = streamInSequence(MORE_STREAMS_THAN_CONNECTIONS, () -> recordService
+        .streamRecords(badFilter, RecordType.MARC_BIB, sort, 0, 10, TENANT_ID, CollectingWriteStream.collecting()))
+      .compose(v -> recordService.streamRecords(filter, RecordType.MARC_BIB, sort, 0, 10, TENANT_ID, destination));
+
+    // assert
+    result.onComplete(testContext.succeeding(v -> testContext.verify(() -> {
+      assertThat(destination.ended()).isTrue();
+      testContext.completeNow();
+    })));
   }
 
   @Test
@@ -1905,35 +1888,44 @@ public class RecordServiceTest extends AbstractLBServiceTest {
   private void streamRecordsBySnapshotId(VertxTestContext testContext, String snapshotId, RecordType parsedRecordType,
                                          Record.RecordType recordType) {
     List<Record> records = TestMocks.getRecords();
-    RecordCollection recordCollection = new RecordCollection()
-      .withRecords(records)
-      .withTotalRecords(records.size());
-    saveRecords(recordCollection.getRecords()).onComplete(batch -> {
-      if (batch.failed()) {
-        testContext.failNow(batch.cause());
-        return;
-      }
-      RecordFilter filter = RecordFilter.all().withSnapshotId(snapshotId);
-      RecordSort sort = RecordSort.parse(List.of("order,ASC"), false);
-      Flowable<Record> flowable = recordService.streamRecords(filter, parsedRecordType, sort, 0, 10, TENANT_ID);
+    RecordFilter filter = RecordFilter.all().withSnapshotId(snapshotId);
+    RecordSort sort = RecordSort.parse(List.of("order,ASC"), false);
+    List<Record> expected = records.stream()
+      .filter(r -> r.getRecordType().equals(recordType))
+      .filter(r -> r.getSnapshotId().equals(snapshotId))
+      .sorted(comparing(Record::getOrder))
+      .toList();
+    CollectingWriteStream<Record> destination = CollectingWriteStream.collecting();
 
-      List<Record> expected = records.stream()
-        .filter(r -> r.getRecordType().equals(recordType))
-        .filter(r -> r.getSnapshotId().equals(snapshotId))
-        .sorted(comparing(Record::getOrder))
-        .toList();
+    saveRecords(records)
+      .compose(saved -> recordService.streamRecords(filter, parsedRecordType, sort, 0, 10, TENANT_ID, destination))
+      .onComplete(testContext.succeeding(v -> testContext.verify(() -> {
+        List<Record> actual = destination.items();
+        assertEquals(expected.size(), actual.size());
+        for (int i = 0; i < expected.size(); i++) {
+          compareRecords(expected.get(i), actual.get(i));
+        }
+        assertThat(destination.ended()).isTrue();
+        testContext.completeNow();
+      })));
+  }
 
-      List<Record> actual = new ArrayList<>();
-      flowable.doFinally(() -> {
+  private static List<Record> marcBibRecordsOfStreamedSnapshot() {
+    return TestMocks.getRecords().stream()
+      .filter(r -> r.getRecordType().equals(Record.RecordType.MARC_BIB))
+      .filter(r -> r.getSnapshotId().equals(STREAMED_SNAPSHOT_ID))
+      .toList();
+  }
 
-          assertEquals(expected.size(), actual.size());
-          compareRecords(expected.getFirst(), actual.getFirst());
-
-          testContext.completeNow();
-
-        }).collect(() -> actual, List::add)
-        .subscribe();
-    });
+  /**
+   * Runs the streams one after another, whether they succeed or fail.
+   */
+  private static Future<Void> streamInSequence(int times, Supplier<Future<Void>> stream) {
+    Future<Void> streams = Future.succeededFuture();
+    for (int i = 0; i < times; i++) {
+      streams = streams.transform(previous -> stream.get().otherwiseEmpty());
+    }
+    return streams;
   }
 
   private void getMarcRecordById(VertxTestContext testContext, Record expected) {
@@ -2103,35 +2095,21 @@ public class RecordServiceTest extends AbstractLBServiceTest {
 
   private void streamMarcSourceRecords(VertxTestContext testContext, RecordType parsedRecordType, Record.RecordType recordType) {
     List<Record> records = TestMocks.getRecords();
-    RecordCollection recordCollection = new RecordCollection()
-      .withRecords(records)
-      .withTotalRecords(records.size());
-    saveRecords(recordCollection.getRecords()).onComplete(batch -> {
-      if (batch.failed()) {
-        testContext.failNow(batch.cause());
-        return;
-      }
-      RecordFilter filter = RecordFilter.all();
-      RecordSort sort = RecordSort.unsorted();
+    List<SourceRecord> expected = records.stream()
+      .filter(r -> r.getRecordType().equals(recordType))
+      .map(RecordDaoUtil::toSourceRecord)
+      .toList();
+    CollectingWriteStream<SourceRecord> destination = CollectingWriteStream.collecting();
 
-      Flowable<SourceRecord> flowable = recordService
-        .streamSourceRecords(filter, parsedRecordType, sort, 0, 10, TENANT_ID);
-
-      List<SourceRecord> expected = records.stream()
-        .filter(r -> r.getRecordType().equals(recordType))
-        .map(RecordDaoUtil::toSourceRecord)
-        .toList();
-
-      List<SourceRecord> actual = new ArrayList<>();
-      flowable.doFinally(() -> {
-          assertEquals(expected.size(), actual.size());
-          compareSourceRecords(expected, actual);
-
-          testContext.completeNow();
-
-        }).collect(() -> actual, List::add)
-        .subscribe();
-    });
+    saveRecords(records)
+      .compose(saved -> recordService.streamSourceRecords(RecordFilter.all(), parsedRecordType, RecordSort.unsorted(),
+        0, 10, TENANT_ID, destination))
+      .onComplete(testContext.succeeding(v -> testContext.verify(() -> {
+        assertEquals(expected.size(), destination.items().size());
+        compareSourceRecords(expected, destination.items());
+        assertThat(destination.ended()).isTrue();
+        testContext.completeNow();
+      })));
   }
 
   private void getMarcSourceRecordsByListOfIds(VertxTestContext testContext, Record.RecordType recordType,

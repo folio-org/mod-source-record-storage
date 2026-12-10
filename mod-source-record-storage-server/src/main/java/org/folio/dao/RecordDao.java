@@ -1,7 +1,7 @@
 package org.folio.dao;
 
-import io.reactivex.Flowable;
 import io.vertx.core.Future;
+import io.vertx.core.streams.WriteStream;
 import io.vertx.sqlclient.Row;
 import java.util.List;
 import java.util.Map;
@@ -120,10 +120,12 @@ public interface RecordDao {
    * @param offset      starting index in a list of results
    * @param limit       limit of records
    * @param tenantId    tenant id
-   * @return {@link Flowable} of {@link Record}
+   * @param destination where the records are written, it is ended when every record is written
+   * @return future completed when every record is written and the destination is ended; failed when the query or a
+   *         write fails, the destination is then not ended
    */
-  Flowable<Record> streamRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit,
-                                 String tenantId);
+  Future<Void> streamRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit,
+                             String tenantId, WriteStream<Record> destination);
 
   /**
    * Stream [instanceId, totalCount] of the marc record by search expressions with offset and limit
@@ -132,9 +134,13 @@ public interface RecordDao {
    * @param parseFieldsResult     result of parsing fieldsSearchExpression
    * @param searchParameters      additional parameters needed for search
    * @param tenantId              tenant id
-   * @return {@link Flowable} of {@link Record id}
+   * @param destination           where the rows are written, it is ended when every row is written
+   * @return future completed when every row is written and the destination is ended; failed when the query or a
+   *         write fails, the destination is then not ended
    */
-  Flowable<Row> streamMarcRecordIds(ParseLeaderResult parseLeaderResult, ParseFieldsResult parseFieldsResult, RecordSearchParameters searchParameters, String tenantId) throws JSQLParserException;
+  Future<Void> streamMarcRecordIds(ParseLeaderResult parseLeaderResult, ParseFieldsResult parseFieldsResult,
+                                   RecordSearchParameters searchParameters, String tenantId,
+                                   WriteStream<Row> destination) throws JSQLParserException;
 
   /**
    * Searches for {@link Record} by id
@@ -311,10 +317,12 @@ public interface RecordDao {
    * @param offset      starting index in a list of results
    * @param limit       limit of records for pagination
    * @param tenantId    tenant id
-   * @return {@link Flowable} of {@link SourceRecord}
+   * @param destination where the records are written, it is ended when every record is written
+   * @return future completed when every record is written and the destination is ended; failed when the query or a
+   *         write fails, the destination is then not ended
    */
-  Flowable<SourceRecord> streamSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset,
-                                             int limit, String tenantId);
+  Future<Void> streamSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset,
+                                   int limit, String tenantId, WriteStream<SourceRecord> destination);
 
   /**
    * Searches for {@link SourceRecord} where id in a list of ids defined by external id type. i.e. INSTANCE or RECORD

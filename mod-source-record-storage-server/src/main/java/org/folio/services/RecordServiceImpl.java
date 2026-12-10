@@ -19,9 +19,9 @@ import static org.folio.services.util.AdditionalFieldsUtil.getValueFromControlle
 
 import org.folio.dao.RecordFilter;
 import org.folio.dao.RecordSort;
-import io.reactivex.Flowable;
 import io.vertx.core.AsyncResult;
 import io.vertx.core.Future;
+import io.vertx.core.streams.WriteStream;
 import io.vertx.core.Promise;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
@@ -121,9 +121,9 @@ public class RecordServiceImpl implements RecordService {
   }
 
   @Override
-  public Flowable<Record> streamRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset,
-                                        int limit, String tenantId) {
-    return recordDao.streamRecords(filter, recordType, sort, offset, limit, tenantId);
+  public Future<Void> streamRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset,
+                                    int limit, String tenantId, WriteStream<Record> destination) {
+    return recordDao.streamRecords(filter, recordType, sort, offset, limit, tenantId, destination);
   }
 
   @Override
@@ -300,25 +300,32 @@ public class RecordServiceImpl implements RecordService {
   }
 
   @Override
-  public Flowable<SourceRecord> streamSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort,
-                                                    int offset, int limit, String tenantId) {
-    return recordDao.streamSourceRecords(filter, recordType, sort, offset, limit, tenantId);
+  public Future<Void> streamSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort,
+                                          int offset, int limit, String tenantId,
+                                          WriteStream<SourceRecord> destination) {
+    return recordDao.streamSourceRecords(filter, recordType, sort, offset, limit, tenantId, destination);
   }
 
   @Override
-  public Flowable<Row> streamMarcRecordIds(RecordSearchParameters searchParameters, String tenantId) {
+  public Future<Void> streamMarcRecordIds(RecordSearchParameters searchParameters, String tenantId,
+                                          WriteStream<Row> destination) {
     if (searchParameters.getLeaderSearchExpression() == null && searchParameters.getFieldsSearchExpression() == null) {
-      throw new IllegalArgumentException("The 'leaderSearchExpression' and the 'fieldsSearchExpression' are missing");
+      return Future.failedFuture(
+        new BadRequestException("The 'leaderSearchExpression' and the 'fieldsSearchExpression' are missing"));
     }
-    ParseLeaderResult parseLeaderResult = SearchExpressionParser.parseLeaderSearchExpression(searchParameters.getLeaderSearchExpression());
-    ParseFieldsResult parseFieldsResult = SearchExpressionParser.parseFieldsSearchExpression(searchParameters.getFieldsSearchExpression());
-    return Flowable.defer(() -> {
-      try {
-        return recordDao.streamMarcRecordIds(parseLeaderResult, parseFieldsResult, searchParameters, tenantId);
-      } catch (JSQLParserException e) {
-        return Flowable.error(new RuntimeException("Error parsing expression", e));
-      }
-    });
+    try {
+      ParseLeaderResult parseLeaderResult = SearchExpressionParser.parseLeaderSearchExpression(searchParameters.getLeaderSearchExpression());
+      ParseFieldsResult parseFieldsResult = SearchExpressionParser.parseFieldsSearchExpression(searchParameters.getFieldsSearchExpression());
+      return recordDao.streamMarcRecordIds(parseLeaderResult, parseFieldsResult, searchParameters, tenantId,
+        destination);
+    } catch (IllegalArgumentException e) {
+      // the search expressions are not valid
+      return Future.failedFuture(new BadRequestException(e.getMessage(), e));
+    } catch (BadRequestException e) {
+      return Future.failedFuture(e);
+    } catch (JSQLParserException e) {
+      return Future.failedFuture(new RuntimeException("Error parsing expression", e));
+    }
   }
 
   @Override

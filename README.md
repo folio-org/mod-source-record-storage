@@ -23,8 +23,8 @@ Provides PostgreSQL based storage to complement the data import module. Written 
 
 ## Compiling
 
-> [Docker](https://www.docker.com/) is now required to build mod-source-record-storage. [docker-maven-plugin](https://dmp.fabric8.io/) is used to create a Postgres Container
-for running [Liquibase](https://www.liquibase.org/) scripts and generating [jOOQ](https://www.jooq.org/) schema DAOs for type safe SQL query building.
+> Compiling does not need [Docker](https://www.docker.com/): the [jOOQ](https://www.jooq.org/) classes are checked in, see [jOOQ](#jooq).
+The tests need Docker, they start PostgreSQL and Kafka with [Testcontainers](https://testcontainers.com/).
 
 ```
    mvn install
@@ -214,7 +214,17 @@ The database has recently been redesigned to use standard relational table desig
 
 ## [jOOQ](https://www.jooq.org/)
 
-During the redesign we opted to use jOOQ for type safe fluent SQL building. The jOOQ type safe tables and resources are generated during the `generate-source` Maven lifecycle using [vertx-jooq](https://github.com/jklingsporn/vertx-jooq) reactive Vert.x generator. The code is generated from the database metadata. For this to occur during build, `liquibase-maven-plugin` is used to consume the Liquibase changelog and provision a temporary database started using `embedded-postgresql-maven-plugin`.
+During the redesign we opted to use jOOQ for type safe fluent SQL building. jOOQ renders the SQL, which is executed with the reactive Vert.x PostgreSQL client.
+
+The jOOQ type safe tables, records and enums (package `org.folio.rest.jooq`) are generated from the database schema and checked in to `mod-source-record-storage-server/src/main/jooq`. They are not generated during the regular build.
+
+After a Liquibase change to the tables, regenerate them and commit the result. This needs Docker:
+
+```
+   mvn -pl mod-source-record-storage-server -Pjooq-codegen compile
+```
+
+The `jooq-codegen` profile starts a temporary PostgreSQL container with [docker-maven-plugin](https://dmp.fabric8.io/), applies the Liquibase changelog with `liquibase-maven-plugin`, runs `jooq-codegen-maven` against that database and then removes the container.
 
 > jOOQ affords plain SQL strings, but it is not recommended. Use of type safe Java abstraction including variable binding eliminates SQL injection vulnerabilities.
 

@@ -1168,9 +1168,10 @@ public class RecordDaoImpl implements RecordDao {
         }));
   }
 
-  private Future<ParsedRecordsUpdate> updateParsedRecordsInBatch(RecordCollection recordCollection, String tenantId) {
+  private Future<ParsedRecordsUpdateResult> updateParsedRecordsInBatch(RecordCollection recordCollection,
+                                                                       String tenantId) {
     // the statements and the validation errors are prepared once for every attempt of the transaction
-    return onWorker(() -> prepareParsedRecordsUpdates(recordCollection.getRecords()))
+    return onWorker(() -> prepareParsedRecordsUpdate(recordCollection.getRecords()))
       .compose(updates -> getQueryExecutor(tenantId).transaction(txQE -> {
         // collected for each attempt, so that a retried transaction does not report a record twice
         List<String> errorMessages = new ArrayList<>(updates.validationErrors());
@@ -1194,7 +1195,7 @@ public class RecordDaoImpl implements RecordDao {
                 updated.add(parsedRecord);
               }
             }
-            return new ParsedRecordsUpdate(updated, errorMessages);
+            return new ParsedRecordsUpdateResult(updated, errorMessages);
           });
       }))
       .onSuccess(v -> LOG.debug("updateParsedRecords:: Parsed records update was successful"))
@@ -1204,7 +1205,7 @@ public class RecordDaoImpl implements RecordDao {
   /**
    * The records whose parsed records were updated, and the errors of the update.
    */
-  private record ParsedRecordsUpdate(List<Record> updated, List<String> errorMessages) {
+  private record ParsedRecordsUpdateResult(List<Record> updated, List<String> errorMessages) {
   }
 
   /**
@@ -1212,7 +1213,7 @@ public class RecordDaoImpl implements RecordDao {
    *
    * @param validationErrors the errors of the parsed records that are not valid, and are not updated
    */
-  private record ParsedRecordsUpdates(List<Record> records, List<Sql> recordUpdates,
+  private record PreparedParsedRecordsUpdate(List<Record> records, List<Sql> recordUpdates,
                                       List<Record> parsedRecords, List<Sql> parsedRecordUpdates,
                                       List<String> validationErrors) {
   }
@@ -1220,7 +1221,7 @@ public class RecordDaoImpl implements RecordDao {
   /**
    * Prepares the update of each record, when it has values to update, and of its parsed record, when it is valid.
    */
-  private static ParsedRecordsUpdates prepareParsedRecordsUpdates(List<Record> records) {
+  private static PreparedParsedRecordsUpdate prepareParsedRecordsUpdate(List<Record> records) {
     List<Record> updatedRecords = new ArrayList<>();
     List<Sql> recordUpdates = new ArrayList<>();
     List<Record> parsedRecords = new ArrayList<>();
@@ -1246,7 +1247,7 @@ public class RecordDaoImpl implements RecordDao {
           .setId(null);
       }
     }
-    return new ParsedRecordsUpdates(updatedRecords, recordUpdates, parsedRecords, parsedRecordUpdates,
+    return new PreparedParsedRecordsUpdate(updatedRecords, recordUpdates, parsedRecords, parsedRecordUpdates,
       validationErrors);
   }
 

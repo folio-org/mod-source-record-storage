@@ -49,7 +49,7 @@ public class DateRangeBinaryOperand extends BinaryOperandLexeme {
   }
 
   public static boolean matches(String key) {
-    return key.matches("^[0-9]{3}.date$");
+    return key.matches("^[0-9]{3}\\.date$");
   }
 
   @Override

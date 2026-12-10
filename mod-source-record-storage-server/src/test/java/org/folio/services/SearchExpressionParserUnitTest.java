@@ -41,7 +41,8 @@ public class SearchExpressionParserUnitTest {
       Arguments.of("001.08_01 ^= 'a'", "Operator [^=] is not supported for the given Position operand"),
       Arguments.of("005.date in 'wrong date'", "The given date [wrong date] is in a wrong format. Expected date pattern: [yyyymmdd]"),
       Arguments.of("005.date ^= '201701025'", "The given expression [005.date ^= '201701025'] is not supported"),
-      Arguments.of("005.date in '201701025'", "The given expression [005.date in '201701025'] is not supported")
+      Arguments.of("005.date in '201701025'", "The given expression [005.date in '201701025'] is not supported"),
+      Arguments.of("245xvalue = 'a'", "The given key is not supported [key: 245xvalue, operator: =, value: a]")
     );
   }
 
@@ -337,7 +338,10 @@ public class SearchExpressionParserUnitTest {
       Arguments.of("(p_05 = '0') or (p_06 = 1')", "Each value in the expression should be surrounded by single quotes [expression: leaderSearchExpression]"),
       Arguments.of("(p_05 = '')", "Empty values are not allowed [expression: leaderSearchExpression]"),
       Arguments.of("p_05 ^= 'a'", "Operator [^=] is not supported for the given Leader operand. Supported operators: [=]"),
-      Arguments.of("xxx.a = '1'", "The given expression [xxx.a = '1'] is not parsable")
+      Arguments.of("xxx.a = '1'", "The given expression [xxx.a = '1'] is not parsable"),
+      Arguments.of("p_99 = 'a'", "The given key is not supported [key: p_99, operator: =, value: a]"),
+      Arguments.of("p_05)or(true)or(p_05 = 'a'",
+        "The given key is not supported [key: p_05)or(true)or(p_05, operator: =, value: a]")
     );
   }
 

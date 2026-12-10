@@ -33,7 +33,7 @@ public class SubFieldBinaryOperand extends BinaryOperandLexeme {
   }
 
   public static boolean matches(String key) {
-    return key.matches("^[0-9]{3}.[0-9a-z]$");
+    return key.matches("^[0-9]{3}\\.[0-9a-z]$");
   }
 
   @Override

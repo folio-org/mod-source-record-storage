@@ -4,6 +4,7 @@ import io.vertx.core.Future;
 import io.vertx.sqlclient.Row;
 import io.vertx.sqlclient.RowSet;
 import io.vertx.sqlclient.Tuple;
+import org.folio.dao.sql.Sql;
 import org.jooq.DSLContext;
 import org.jooq.Query;
 
@@ -25,6 +26,14 @@ public interface QueryExecutor {
    *         or failed if the query execution fails.
    */
   Future<RowSet<Row>> execute(Function<DSLContext, Query> queryFunction);
+
+  /**
+   * Executes a statement as a prepared query, binding its values.
+   *
+   * @param sql statement with {@code ?} placeholders and the values to bind
+   * @return {@link Future} with the {@link RowSet} of the results
+   */
+  Future<RowSet<Row>> execute(Sql sql);
 
   /**
    * Executes one prepared statement once per {@link Tuple} of {@code batch}, in a single batch.

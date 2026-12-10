@@ -1,9 +1,9 @@
 package org.folio.dao;
 
-import static org.folio.dao.util.SnapshotDaoUtil.toSnapshotOrderFields;
+import static org.folio.dao.util.SnapshotDaoUtil.toSnapshotOrderBy;
 
 import java.util.List;
-import org.jooq.OrderField;
+import org.folio.dao.sql.OrderBy;
 
 /**
  * Immutable sort order of the snapshots to search for, used by the services and the REST layer
@@ -11,12 +11,12 @@ import org.jooq.OrderField;
  */
 public final class SnapshotSort {
 
-  private static final SnapshotSort UNSORTED = new SnapshotSort(List.of());
+  private static final SnapshotSort UNSORTED = new SnapshotSort(OrderBy.none());
 
-  private final List<OrderField<?>> orderFields;
+  private final OrderBy orderBy;
 
-  private SnapshotSort(List<OrderField<?>> orderFields) {
-    this.orderFields = orderFields;
+  private SnapshotSort(OrderBy orderBy) {
+    this.orderBy = orderBy;
   }
 
   /**
@@ -36,11 +36,10 @@ public final class SnapshotSort {
    * @throws javax.ws.rs.BadRequestException when a property or a direction is unknown
    */
   public static SnapshotSort parse(List<String> orderBy, boolean forOffset) {
-    return new SnapshotSort(toSnapshotOrderFields(orderBy, forOffset));
+    return new SnapshotSort(toSnapshotOrderBy(orderBy, forOffset));
   }
 
-  @SuppressWarnings("squid:S1452")
-  List<OrderField<?>> toOrderFields() {
-    return orderFields;
+  OrderBy toOrderBy() {
+    return orderBy;
   }
 }

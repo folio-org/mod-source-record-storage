@@ -13,6 +13,7 @@ import io.vertx.sqlclient.SqlConnection;
 import io.vertx.sqlclient.Tuple;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.folio.dao.sql.Sql;
 import org.jooq.DSLContext;
 import org.jooq.Query;
 import org.jooq.SQLDialect;
@@ -60,6 +61,12 @@ public class PgPoolQueryExecutor implements QueryExecutor {
     Query query = queryFunction.apply(dslContext);
     return pool.preparedQuery(query.getSQL())
       .execute(Tuple.from(query.getBindValues()));
+  }
+
+  @Override
+  @SuppressWarnings("resource")
+  public Future<RowSet<Row>> execute(Sql sql) {
+    return pool.preparedQuery(sql.toPostgres()).execute(sql.toTuple());
   }
 
   @Override
@@ -173,6 +180,12 @@ public class PgPoolQueryExecutor implements QueryExecutor {
       Query query = queryFunction.apply(dslContext);
       return connection.preparedQuery(query.getSQL())
         .execute(Tuple.from(query.getBindValues()));
+    }
+
+    @Override
+    @SuppressWarnings("resource")
+    public Future<RowSet<Row>> execute(Sql sql) {
+      return connection.preparedQuery(sql.toPostgres()).execute(sql.toTuple());
     }
 
     @Override

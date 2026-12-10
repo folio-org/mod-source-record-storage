@@ -9,8 +9,8 @@ import org.folio.dao.util.executor.PgPoolQueryExecutor;
 import org.folio.dao.util.SnapshotDaoUtil;
 import org.folio.rest.jaxrs.model.Snapshot;
 import org.folio.rest.jaxrs.model.SnapshotCollection;
-import org.jooq.Condition;
-import org.jooq.OrderField;
+import org.folio.dao.sql.OrderBy;
+import org.folio.dao.sql.SqlCondition;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -30,12 +30,12 @@ public class SnapshotDaoImpl implements SnapshotDao {
   @Override
   public Future<SnapshotCollection> getSnapshots(SnapshotFilter filter, SnapshotSort sort,
       int offset, int limit, String tenantId) {
-    Condition condition = filter.toCondition();
-    List<OrderField<?>> orderFields = sort.toOrderFields();
+    SqlCondition condition = filter.toCondition();
+    OrderBy orderBy = sort.toOrderBy();
     return getQueryExecutor(tenantId).transaction(queryExecutor -> {
       SnapshotCollection snapshotCollection = new SnapshotCollection();
       return Future.all(
-        SnapshotDaoUtil.findByCondition(queryExecutor, condition, orderFields, offset, limit)
+        SnapshotDaoUtil.findByCondition(queryExecutor, condition, orderBy, offset, limit)
           .map(snapshots -> addSnapshots(snapshotCollection, snapshots)),
         SnapshotDaoUtil.countByCondition(queryExecutor, condition)
           .map(totalRecords -> addTotalRecords(snapshotCollection, totalRecords))

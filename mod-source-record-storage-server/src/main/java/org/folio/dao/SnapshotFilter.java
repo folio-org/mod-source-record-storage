@@ -2,8 +2,7 @@ package org.folio.dao;
 
 import static org.folio.dao.util.SnapshotDaoUtil.filterSnapshotByStatus;
 
-import org.jooq.Condition;
-import org.jooq.impl.DSL;
+import org.folio.dao.sql.SqlCondition;
 
 /**
  * Immutable filter of the snapshots to search for, used by the services and the REST layer
@@ -14,11 +13,11 @@ import org.jooq.impl.DSL;
  */
 public final class SnapshotFilter {
 
-  private static final SnapshotFilter ALL = new SnapshotFilter(DSL.noCondition());
+  private static final SnapshotFilter ALL = new SnapshotFilter(SqlCondition.none());
 
-  private final Condition condition;
+  private final SqlCondition condition;
 
-  private SnapshotFilter(Condition condition) {
+  private SnapshotFilter(SqlCondition condition) {
     this.condition = condition;
   }
 
@@ -37,14 +36,7 @@ public final class SnapshotFilter {
     return new SnapshotFilter(condition.and(filterSnapshotByStatus(status)));
   }
 
-  /**
-   * Wraps a jOOQ condition: for the DAO layer only, the services use the typed {@code with*} methods.
-   */
-  static SnapshotFilter of(Condition condition) {
-    return new SnapshotFilter(condition);
-  }
-
-  Condition toCondition() {
+  SqlCondition toCondition() {
     return condition;
   }
 }

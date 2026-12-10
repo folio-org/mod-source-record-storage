@@ -85,10 +85,10 @@ public class PgPoolQueryExecutor implements QueryExecutor {
   private <R> Future<R> retryLater(Supplier<Future<R>> retry, Throwable err) {
     Context currentContext = Vertx.currentContext();
     if (currentContext == null) {
-      LOGGER.error("Execution error during proxied call. Retrying...", err);
+      LOGGER.warn("transaction:: Transaction failed, retrying it", err);
       return retry.get();
     }
-    LOGGER.error("Execution error during proxied call. Retry in {}ms...", retryDelay, err);
+    LOGGER.warn("transaction:: Transaction failed, retrying it in {} ms", retryDelay, err);
     Promise<R> promise = Promise.promise();
     currentContext.owner().setTimer(retryDelay, timerId -> retry.get().onComplete(promise));
     return promise.future();

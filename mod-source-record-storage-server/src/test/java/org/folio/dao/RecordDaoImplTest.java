@@ -130,7 +130,7 @@ public class RecordDaoImplTest extends AbstractLBServiceTest {
   @Test
   void shouldReportEachUpdatedParsedRecordOnce_whenUpdateTransactionIsRetried(VertxTestContext testContext) {
     // arrange
-    var realPool = postgresClientFactory.getCachedPool(TENANT_ID).getDelegate();
+    var realPool = postgresClientFactory.getCachedPool(TENANT_ID);
     var conflictOncePool = mock(Pool.class, AdditionalAnswers.delegatesTo(realPool));
     var conflicted = new AtomicBoolean();
     doAnswer(invocation -> {

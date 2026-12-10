@@ -125,7 +125,7 @@ public class MigrationsJobsApiTest extends AbstractRestVerticleTest {
   }
 
   private void clearTable(VertxTestContext testContext) {
-    PostgresClient pgClient = PostgresClient.getInstance(vertx.getDelegate(), TENANT_ID);
+    PostgresClient pgClient = PostgresClient.getInstance(vertx, TENANT_ID);
     pgClient.delete(AsyncMigrationJobsTable.TABLE, new Criterion(), ar -> {
       if (ar.failed()) {
         testContext.failNow(ar.cause());

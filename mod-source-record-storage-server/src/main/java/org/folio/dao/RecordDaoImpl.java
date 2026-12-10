@@ -1539,7 +1539,7 @@ public class RecordDaoImpl implements RecordDao {
   }
 
   private Pool getCachedPool(String tenantId) {
-    return postgresClientFactory.getCachedPool(tenantId).getDelegate();
+    return postgresClientFactory.getCachedPool(tenantId);
   }
 
   /**

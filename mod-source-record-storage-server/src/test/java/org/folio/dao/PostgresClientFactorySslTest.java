@@ -2,7 +2,7 @@ package org.folio.dao;
 
 import io.vertx.junit5.VertxExtension;
 import io.vertx.junit5.VertxTestContext;
-import io.vertx.reactivex.core.Vertx;
+import io.vertx.core.Vertx;
 import org.folio.TestUtil;
 import org.folio.postgres.testing.PostgresTesterContainer;
 import org.folio.rest.tools.utils.Envs;
@@ -61,7 +61,7 @@ class PostgresClientFactorySslTest {
       map = Map.copyOf(map);
     }
     Envs.setEnv(map);
-    postgresClientFactory = new PostgresClientFactory(vertx.getDelegate());
+    postgresClientFactory = new PostgresClientFactory(vertx);
   }
 
   @DisplayName("should connect the reactive pool when DB_SERVER_PEM matches the server certificate")

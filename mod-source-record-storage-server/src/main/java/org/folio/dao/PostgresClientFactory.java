@@ -3,16 +3,16 @@ package org.folio.dao;
 import static java.lang.String.format;
 
 import io.vertx.core.Future;
+import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.json.JsonObject;
 import io.vertx.core.net.ClientSSLOptions;
 import io.vertx.core.net.NetClientOptions;
 import io.vertx.core.net.PemTrustOptions;
+import io.vertx.pgclient.PgBuilder;
 import io.vertx.pgclient.PgConnectOptions;
 import io.vertx.pgclient.SslMode;
-import io.vertx.reactivex.core.Vertx;
-import io.vertx.reactivex.pgclient.PgBuilder;
-import io.vertx.reactivex.sqlclient.Pool;
+import io.vertx.sqlclient.Pool;
 import io.vertx.sqlclient.PoolOptions;
 import java.util.List;
 import java.util.Map;
@@ -114,7 +114,7 @@ public class PostgresClientFactory {
   private long retryDelay = DEFAULT_RETRY_DELAY;
 
   @Autowired
-  public PostgresClientFactory(io.vertx.core.Vertx vertx) {
+  public PostgresClientFactory(Vertx vertx) {
     // the config file path is RMB's, it is used only when the DB_* environment variables are unset
     this(vertx, PostgresClient.getConfigFilePath());
   }
@@ -126,8 +126,8 @@ public class PostgresClientFactory {
    * @param configFilePath path of the database configuration file, read only when the {@code DB_*}
    *                       environment variables are not set
    */
-  public PostgresClientFactory(io.vertx.core.Vertx vertx, String configFilePath) {
-    this.vertx = Vertx.newInstance(vertx);
+  public PostgresClientFactory(Vertx vertx, String configFilePath) {
+    this.vertx = vertx;
     this.postgresConfigFilePath = configFilePath;
     var environmentConfig = Envs.allDBConfs();
     if (environmentConfig.isEmpty()) {
@@ -147,7 +147,7 @@ public class PostgresClientFactory {
    * @return query executor
    */
   public PgPoolQueryExecutor getQueryExecutor(String tenantId) {
-    return new PgPoolQueryExecutor(getCachedPool(tenantId).getDelegate(), numOfRetries, retryDelay);
+    return new PgPoolQueryExecutor(getCachedPool(tenantId), numOfRetries, retryDelay);
   }
 
   /**

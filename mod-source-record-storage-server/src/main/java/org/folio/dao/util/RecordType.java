@@ -28,6 +28,11 @@ public enum RecordType implements ParsedRecordType {
     }
 
     @Override
+    public void validateRecord(Record record, String parsedContent) throws FormatRecordException {
+      validateMarcRecord(parsedContent);
+    }
+
+    @Override
     public SqlCondition getSourceRecordImplicitCondition() {
       return filterRecordByType(this.name()).and(SqlCondition.of(qualified(LEADER_RECORD_STATUS) + " IS NOT NULL"));
     }
@@ -46,6 +51,11 @@ public enum RecordType implements ParsedRecordType {
     }
 
     @Override
+    public void validateRecord(Record record, String parsedContent) throws FormatRecordException {
+      validateMarcRecord(parsedContent);
+    }
+
+    @Override
     public SqlCondition getRecordImplicitCondition() {
       return filterRecordByType(this.name());
     }
@@ -61,6 +71,11 @@ public enum RecordType implements ParsedRecordType {
     @Override
     public void formatRecord(Record record) throws FormatRecordException {
       formatMarcRecord(record);
+    }
+
+    @Override
+    public void validateRecord(Record record, String parsedContent) throws FormatRecordException {
+      validateMarcRecord(parsedContent);
     }
 
     @Override
@@ -90,6 +105,18 @@ public enum RecordType implements ParsedRecordType {
     }
 
     @Override
+    public void validateRecord(Record record, String parsedContent) throws FormatRecordException {
+      // NOTE: EDIFACT is checked by reading its raw record, as it is formatted
+      if (Objects.nonNull(record.getRawRecord()) && Objects.nonNull(record.getRawRecord().getContent())) {
+        try {
+          EdifactUtil.validateEdifact(record.getRawRecord().getContent());
+        } catch (IOException | EDIStreamException e) {
+          throw new FormatRecordException(e);
+        }
+      }
+    }
+
+    @Override
     public SqlCondition getRecordImplicitCondition() {
       return filterRecordByType(this.name());
     }
@@ -105,6 +132,17 @@ public enum RecordType implements ParsedRecordType {
 
   RecordType(String tableName) {
     this.tableName = tableName;
+  }
+
+  private static void validateMarcRecord(String parsedContent) throws FormatRecordException {
+    if (Objects.isNull(parsedContent)) {
+      throw new FormatRecordException("Parsed record has no content");
+    }
+    try {
+      MarcUtil.validateMarcJson(parsedContent);
+    } catch (IOException | RuntimeException e) {
+      throw new FormatRecordException(e);
+    }
   }
 
   private static void formatMarcRecord(Record record) throws FormatRecordException {

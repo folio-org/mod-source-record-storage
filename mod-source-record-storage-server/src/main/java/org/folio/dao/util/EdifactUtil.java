@@ -26,6 +26,15 @@ public class EdifactUtil {
     return edifact.replaceAll(format("%s(?!\n)", segmentDelimiter), format("%s\n", segmentDelimiter));
   }
 
+  /**
+   * Checks that the EDIFACT can be read, without formatting it.
+   *
+   * @throws EDIStreamException when a segment or an element is invalid
+   */
+  public static void validateEdifact(String edifact) throws IOException, EDIStreamException {
+    inferSegmentDelimiter(edifact);
+  }
+
   private static String inferSegmentDelimiter(String edifact) throws IOException, EDIStreamException {
     Map<String, Character> delimiters = new HashMap<>();
     EDIInputFactory ediInputFactory = EDIInputFactory.newFactory();

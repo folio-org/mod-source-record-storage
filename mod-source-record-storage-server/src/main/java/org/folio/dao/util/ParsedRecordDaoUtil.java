@@ -19,6 +19,7 @@ import org.folio.rest.jaxrs.model.ParsedRecord;
 import org.folio.rest.jaxrs.model.Record;
 
 import io.vertx.core.Future;
+import io.vertx.core.json.Json;
 import io.vertx.core.json.JsonObject;
 import io.vertx.sqlclient.Row;
 
@@ -32,6 +33,11 @@ public final class ParsedRecordDaoUtil {
   private static final String LEADER = "leader";
   private static final int LEADER_STATUS_SUBFIELD_POSITION = 5;
 
+  /**
+   * The content is bound as text and cast to jsonb by the database: a string bound to a jsonb parameter
+   * would be written as a JSON string, not as the object it encodes.
+   */
+  private static final String JSON_TEXT = "text::jsonb";
   public static final String PARSED_RECORD_NOT_FOUND_TEMPLATE = "Parsed Record with id '%s' was not found";
 
   public static final String PARSED_RECORD_CONTENT = "parsed_record_content";
@@ -63,7 +69,7 @@ public final class ParsedRecordDaoUtil {
    */
   public static Future<ParsedRecord> save(QueryExecutor queryExecutor, ParsedRecord parsedRecord, RecordType recordType) {
     JsonObject content = normalize(parsedRecord.getContent());
-    return queryExecutor.execute(toUpsert(recordType, UUID.fromString(parsedRecord.getId()), content))
+    return queryExecutor.execute(toUpsert(recordType, UUID.fromString(parsedRecord.getId()), content.encode()))
       .map(res -> parsedRecord
         .withContent(content.getMap()));
   }
@@ -80,7 +86,7 @@ public final class ParsedRecordDaoUtil {
                                             ParsedRecord parsedRecord, RecordType recordType) {
     UUID id = UUID.fromString(parsedRecord.getId());
     JsonObject content = normalize(parsedRecord.getContent());
-    return queryExecutor.execute(toUpdate(recordType, id, content))
+    return queryExecutor.execute(toUpdate(recordType, id, content.encode()))
       .map(rowSet -> {
         if (rowSet.rowCount() > 0) {
           return parsedRecord.withContent(content.getMap());
@@ -96,12 +102,12 @@ public final class ParsedRecordDaoUtil {
    *
    * @param recordType record type, which selects the table
    * @param id         parsed record id
-   * @param content    normalized parsed record content
+   * @param content    parsed record content as JSON text, see {@link #contentAsJson(Object)}
    * @return update statement
    */
-  public static Sql toUpdate(RecordType recordType, UUID id, JsonObject content) {
+  public static Sql toUpdate(RecordType recordType, UUID id, String content) {
     return ColumnValues.withNulls()
-      .set(CONTENT, content)
+      .set(CONTENT, content, JSON_TEXT)
       .toUpdate(recordType.getTableName(), SqlCondition.of(ID + " = ?", id));
   }
 
@@ -112,17 +118,18 @@ public final class ParsedRecordDaoUtil {
    *
    * @param recordType   record type, which selects the table
    * @param parsedRecord parsed record
+   * @param content      parsed record content as JSON text, see {@link #contentAsJson(Object)}
    * @return upsert statement
    */
-  public static Sql toUpsert(RecordType recordType, ParsedRecord parsedRecord) {
+  public static Sql toUpsert(RecordType recordType, ParsedRecord parsedRecord, String content) {
     UUID id = StringUtils.isNotEmpty(parsedRecord.getId()) ? UUID.fromString(parsedRecord.getId()) : null;
-    return toUpsert(recordType, id, normalize(parsedRecord.getContent()));
+    return toUpsert(recordType, id, content);
   }
 
-  private static Sql toUpsert(RecordType recordType, UUID id, JsonObject content) {
+  private static Sql toUpsert(RecordType recordType, UUID id, String content) {
     return ColumnValues.withNulls()
       .set(ID, id)
-      .set(CONTENT, content)
+      .set(CONTENT, content, JSON_TEXT)
       .toUpsert(recordType.getTableName(), ID);
   }
 
@@ -227,6 +234,20 @@ public final class ParsedRecordDaoUtil {
       return RecordType.valueOf(r.getRecordType().toString());
     }
     return RecordType.MARC_BIB;
+  }
+
+  /**
+   * The content of a parsed record as JSON text, to check and to write it with one conversion: content that is
+   * JSON text already is used as it is, other content is encoded.
+   *
+   * @param content parsed record content: JSON text, a {@link JsonObject} or a map, may be null
+   * @return JSON text, or null when there is no content
+   */
+  public static String contentAsJson(Object content) {
+    if (content == null || content instanceof String) {
+      return (String) content;
+    }
+    return Json.encode(content);
   }
 
   public static JsonObject normalize(Object content) {

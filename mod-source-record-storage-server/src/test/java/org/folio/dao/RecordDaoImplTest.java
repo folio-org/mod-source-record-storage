@@ -303,7 +303,7 @@ public class RecordDaoImplTest extends AbstractLBServiceTest {
     String seedExternalId = UUID.randomUUID().toString();
     String originalContent = TestUtil.readFileFromPath(PARSED_MARC_RECORD_CONTENT_SAMPLE_PATH);
     // Replace a controlled field value inside the MARC JSON so that the content stays
-    // structurally valid and formatRecord() does not fall back to an ErrorRecord.
+    // structurally valid and its validation does not fall back to an ErrorRecord.
     String originalMarker = "20141107001016.0";
     String modifiedMarker = "20990101000000.0";
     assertTrue(originalContent.contains(originalMarker));

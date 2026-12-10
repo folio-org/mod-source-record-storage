@@ -8,4 +8,8 @@ public class FormatRecordException extends Exception {
     super(cause);
   }
 
+  public FormatRecordException(String message) {
+    super(message);
+  }
+
 }

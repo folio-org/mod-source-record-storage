@@ -29,6 +29,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.reactivex.Flowable;
 import io.vertx.core.CompositeFuture;
 import io.vertx.core.Future;
+import io.vertx.core.json.Json;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import io.vertx.junit5.VertxTestContext;
@@ -48,6 +49,7 @@ import org.folio.TestMocks;
 import org.folio.TestUtil;
 import org.folio.dao.RecordDao;
 import org.folio.dao.RecordDaoImpl;
+import org.folio.dao.util.FormatRecordException;
 import org.folio.dao.util.IdType;
 import org.folio.dao.util.MarcUtil;
 import org.folio.dao.util.ParsedRecordDaoUtil;
@@ -1548,60 +1550,30 @@ public class RecordServiceTest extends AbstractLBServiceTest {
 
   @Test
   void shouldGetFormattedMarcBibRecord(VertxTestContext testContext) {
-    getFormattedMarcRecord(testContext, TestMocks.getMarcBibRecord());
+    saveAndGetFormattedRecord(testContext, TestMocks.getMarcBibRecord());
   }
 
   @Test
   void shouldGetFormattedMarcAuthorityRecord(VertxTestContext testContext) {
-    getFormattedMarcRecord(testContext, TestMocks.getMarcAuthorityRecord());
+    saveAndGetFormattedRecord(testContext, TestMocks.getMarcAuthorityRecord());
   }
 
   @Test
   void shouldGetFormattedMarcHoldingsRecord(VertxTestContext testContext) {
-    getFormattedMarcRecord(testContext, TestMocks.getMarcHoldingsRecord());
+    saveAndGetFormattedRecord(testContext, TestMocks.getMarcHoldingsRecord());
   }
 
   @Test
   void shouldGetFormattedEdifactRecord(VertxTestContext testContext) {
     Record expected = TestMocks.getEdifactRecord();
-    var okapiHeaders = Map.of(XOkapiHeaders.TENANT, TENANT_ID);
-
-    recordDao.saveRecord(expected, okapiHeaders).onComplete(save -> {
-      if (save.failed()) {
-        testContext.failNow(save.cause());
-      }
-      recordService.getFormattedRecord(expected.getId(), IdType.RECORD, TENANT_ID).onComplete(get -> {
-        if (get.failed()) {
-          testContext.failNow(get.cause());
-        }
-        assertNotNull(get.result().getParsedRecord());
-        assertEquals(expected.getParsedRecord().getFormattedContent(),
-          get.result().getParsedRecord().getFormattedContent());
-        testContext.completeNow();
-      });
-    });
+    saveAndGetFormattedRecord(testContext, expected);
   }
 
   @Test
   void shouldGetFormattedDeletedRecord(VertxTestContext testContext) {
     Record expected = TestMocks.getMarcBibRecord();
     expected.setState(State.DELETED);
-    var okapiHeaders = Map.of(XOkapiHeaders.TENANT, TENANT_ID);
-
-    recordDao.saveRecord(expected, okapiHeaders).onComplete(save -> {
-      if (save.failed()) {
-        testContext.failNow(save.cause());
-      }
-      recordService.getFormattedRecord(expected.getId(), IdType.RECORD, TENANT_ID).onComplete(get -> {
-        if (get.failed()) {
-          testContext.failNow(get.cause());
-        }
-        assertNotNull(get.result().getParsedRecord());
-        assertEquals(expected.getParsedRecord().getFormattedContent(),
-          get.result().getParsedRecord().getFormattedContent());
-        testContext.completeNow();
-      });
-    });
+    saveAndGetFormattedRecord(testContext, expected);
   }
 
   @Test
@@ -2380,44 +2352,47 @@ public class RecordServiceTest extends AbstractLBServiceTest {
 
   private void updateParsedMarcRecordsAndGetOnlyActualRecord(VertxTestContext testContext, Record expected) {
     var okapiHeaders = Map.of(XOkapiHeaders.TENANT, TENANT_ID);
+    String expectedFormattedContent = formattedContentOf(expected);
 
-    recordDao.saveRecord(expected, okapiHeaders).onComplete(save -> {
-      assertTrue(save.succeeded());
-      expected.setLeaderRecordStatus("a");
-      recordService.updateRecord(expected, okapiHeaders)
-        .compose(v -> recordService.getFormattedRecord(expected.getMatchedId(), IdType.RECORD, TENANT_ID))
-        .onComplete(get -> {
-          assertTrue(get.succeeded());
-          assertNotNull(get.result().getParsedRecord());
-          assertEquals(expected.getParsedRecord().getFormattedContent(),
-            get.result().getParsedRecord().getFormattedContent());
-          assertEquals("ACTUAL", get.result().getState().toString());
-          testContext.completeNow();
-        });
-    });
+    recordDao.saveRecord(expected, okapiHeaders)
+      .compose(saved -> {
+        expected.setLeaderRecordStatus("a");
+        return recordService.updateRecord(expected, okapiHeaders);
+      })
+      .compose(v -> recordService.getFormattedRecord(expected.getMatchedId(), IdType.RECORD, TENANT_ID))
+      .onComplete(testContext.succeeding(formatted -> testContext.verify(() -> {
+        assertNotNull(formatted.getParsedRecord());
+        assertEquals(expectedFormattedContent, formatted.getParsedRecord().getFormattedContent());
+        assertEquals("ACTUAL", formatted.getState().toString());
+        testContext.completeNow();
+      })));
   }
 
-  private void getFormattedMarcRecord(VertxTestContext testContext, Record expected) {
+  private void saveAndGetFormattedRecord(VertxTestContext testContext, Record expected) {
     var okapiHeaders = Map.of(XOkapiHeaders.TENANT, TENANT_ID);
+    String expectedFormattedContent = formattedContentOf(expected);
 
-    recordDao.saveRecord(expected, okapiHeaders).onComplete(save -> {
-      if (save.failed()) {
-        testContext.failNow(save.cause());
-        return;
-      }
-      recordService
-        .getFormattedRecord(expected.getMatchedId(), IdType.RECORD, TENANT_ID)
-        .onComplete(get -> {
-          if (get.failed()) {
-            testContext.failNow(get.cause());
-            return;
-          }
-          assertNotNull(get.result().getParsedRecord());
-          assertEquals(expected.getParsedRecord().getFormattedContent(),
-            get.result().getParsedRecord().getFormattedContent());
-          testContext.completeNow();
-        });
-    });
+    recordDao.saveRecord(expected, okapiHeaders)
+      .compose(saved -> recordService.getFormattedRecord(expected.getMatchedId(), IdType.RECORD, TENANT_ID))
+      .onComplete(testContext.succeeding(formatted -> testContext.verify(() -> {
+        assertNotNull(formatted.getParsedRecord());
+        assertEquals(expectedFormattedContent, formatted.getParsedRecord().getFormattedContent());
+        testContext.completeNow();
+      })));
+  }
+
+  /**
+   * The formatted content of the record, formatted on a copy of it: saving does not format a record.
+   */
+  private static String formattedContentOf(Record record) {
+    Record copy = Json.decodeValue(Json.encode(record), Record.class);
+    try {
+      RecordType.valueOf(copy.getRecordType().name()).formatRecord(copy);
+    } catch (FormatRecordException e) {
+      throw new IllegalStateException(e);
+    }
+    assertNotNull(copy.getParsedRecord().getFormattedContent());
+    return copy.getParsedRecord().getFormattedContent();
   }
 
   private void updateSuppressFromDiscoveryForMarcRecord(VertxTestContext testContext, Record expected) {

@@ -31,7 +31,6 @@ import io.reactivex.Completable;
 import io.reactivex.Flowable;
 import io.vertx.core.Context;
 import io.vertx.core.Future;
-import io.vertx.core.json.JsonObject;
 import io.vertx.pgclient.PgException;
 import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
@@ -54,6 +53,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -84,6 +84,7 @@ import org.folio.dao.util.CompositeMatchField;
 import org.folio.dao.util.ErrorRecordDaoUtil;
 import org.folio.dao.util.IdType;
 import org.folio.dao.util.MatchField;
+import org.folio.dao.util.FormatRecordException;
 import org.folio.dao.util.ParsedRecordDaoUtil;
 import org.folio.dao.util.executor.PgPoolQueryExecutor;
 import org.folio.dao.util.RawRecordDaoUtil;
@@ -766,18 +767,17 @@ public class RecordDaoImpl implements RecordDao {
       return Future.failedFuture(new BadRequestException("Batch record collection only supports single snapshot"));
     }
 
+    // extract db records to save
+    Set<UUID> matchedIds = new HashSet<>();
+    List<Record> dbRecords = new ArrayList<>();
+    List<Sql> dbRawRecords = new ArrayList<>();
+    List<Sql> dbParsedRecords = new ArrayList<>();
+    List<Sql> dbErrorRecords = new ArrayList<>();
+
     return validateSnapshot(txQE, UUID.fromString(snapshotId))
-      .compose(v -> {
-        // extract db records to save
-        Set<UUID> matchedIds = new HashSet<>();
-        List<Record> dbRecords = new ArrayList<>();
-        List<Sql> dbRawRecords = new ArrayList<>();
-        List<Sql> dbParsedRecords = new ArrayList<>();
-        List<Sql> dbErrorRecords = new ArrayList<>();
-
-        List<String> errorMessages = validateAndExtractDatabasePersistRecords(modifiedRecords.getRecords(), recordType,
-          matchedIds, dbRecords, dbRawRecords, dbParsedRecords, dbErrorRecords);
-
+      .compose(v -> onWorker(() -> validateAndExtractDatabasePersistRecords(modifiedRecords.getRecords(), recordType,
+        matchedIds, dbRecords, dbRawRecords, dbParsedRecords, dbErrorRecords)))
+      .compose(errorMessages -> {
         // save records
         LOG.info("saveRecordsByExternalIds:: recordCollection: {}", modifiedRecords.getTotalRecords());
         return persistDatabaseRecords(txQE, recordType, matchedIds, dbRecords, dbRawRecords, dbParsedRecords,
@@ -875,14 +875,14 @@ public class RecordDaoImpl implements RecordDao {
 
   private Future<RecordsBatchResponse> saveRecords(RecordCollection recordCollection, String snapshotId,
                                                    RecordType recordType, String tenantId) {
-    // the validation failures must be reported as a failed future, like the failures of the database
-    return Future.<Void>succeededFuture().compose(v -> {
-      Set<UUID> matchedIds = new HashSet<>();
-      List<Record> dbRecords = new ArrayList<>();
-      List<Sql> dbRawRecords = new ArrayList<>();
-      List<Sql> dbParsedRecords = new ArrayList<>();
-      List<Sql> dbErrorRecords = new ArrayList<>();
+    Set<UUID> matchedIds = new HashSet<>();
+    List<Record> dbRecords = new ArrayList<>();
+    List<Sql> dbRawRecords = new ArrayList<>();
+    List<Sql> dbParsedRecords = new ArrayList<>();
+    List<Sql> dbErrorRecords = new ArrayList<>();
 
+    // the validation failures are reported as a failed future, like the failures of the database
+    return onWorker(() -> {
       // make sure only one snapshot id
       var snapshotIdsAreDifferent = recordCollection.getRecords().stream()
         .anyMatch(r -> !Objects.equals(snapshotId, r.getSnapshotId()));
@@ -890,17 +890,17 @@ public class RecordDaoImpl implements RecordDao {
         throw new BadRequestException("Batch record collection only supports single snapshot");
       }
 
-      List<String> errorMessages = validateAndExtractDatabasePersistRecords(recordCollection.getRecords(), recordType,
+      return validateAndExtractDatabasePersistRecords(recordCollection.getRecords(), recordType,
         matchedIds, dbRecords, dbRawRecords, dbParsedRecords, dbErrorRecords);
-
-      return getQueryExecutor(tenantId).transaction(txQE -> validateSnapshot(txQE, UUID.fromString(snapshotId))
-        .compose(r -> persistDatabaseRecords(txQE, recordType, matchedIds, dbRecords, dbRawRecords, dbParsedRecords,
-          dbErrorRecords, true)))
+    }).compose(errorMessages -> getQueryExecutor(tenantId)
+        .transaction(txQE -> validateSnapshot(txQE, UUID.fromString(snapshotId))
+          .compose(r -> persistDatabaseRecords(txQE, recordType, matchedIds, dbRecords, dbRawRecords, dbParsedRecords,
+            dbErrorRecords, true)))
         .map(r -> new RecordsBatchResponse()
           .withRecords(recordCollection.getRecords())
           .withTotalRecords(recordCollection.getRecords().size())
-          .withErrorMessages(errorMessages));
-    }).recover(e -> {
+          .withErrorMessages(errorMessages))
+    ).recover(e -> {
       if (e instanceof DuplicateEventException) {
         LOG.info("saveRecords:: Skipped saving records due to duplicate event: {}", e.getMessage());
         return Future.failedFuture(e);
@@ -911,6 +911,38 @@ public class RecordDaoImpl implements RecordDao {
       }
       return Future.failedFuture(e);
     });
+  }
+
+  /**
+   * Checks that the parsed record can be read as its record type, before it is written. The record is not
+   * formatted: the formatted content is not stored, {@code GET .../formatted} formats the record when it is read.
+   * A formatted content that came with the record is removed, so that a stale one is not returned.
+   *
+   * @return the content of the parsed record as JSON text, to write the content that was checked
+   * @throws FormatRecordException when the record cannot be read as its type
+   */
+  private static String validateParsedRecord(RecordType recordType, Record record) throws FormatRecordException {
+    ParsedRecord parsedRecord = record.getParsedRecord();
+    parsedRecord.setFormattedContent(null);
+    String content = ParsedRecordDaoUtil.contentAsJson(parsedRecord.getContent());
+    recordType.validateRecord(record, content);
+    return content;
+  }
+
+  /**
+   * Runs the preparation of a batch, which parses every record, on a worker thread, so that a large batch
+   * does not hold the event loop. Runs it on the calling thread when there is no Vert.x context.
+   */
+  private static <T> Future<T> onWorker(Callable<T> task) {
+    Context context = Vertx.currentContext();
+    if (context != null) {
+      return context.owner().executeBlocking(task, false);
+    }
+    try {
+      return Future.succeededFuture(task.call());
+    } catch (Exception e) {
+      return Future.failedFuture(e);
+    }
   }
 
   private List<String> validateAndExtractDatabasePersistRecords(List<Record> records,
@@ -932,11 +964,11 @@ public class RecordDaoImpl implements RecordDao {
 
         validateRecordType(record, recordType);
 
-        // if record has parsed record, validate by attempting format
+        // if record has parsed record, validate it and write the content that was validated
         if (Objects.nonNull(record.getParsedRecord())) {
           try {
-            recordType.formatRecord(record);
-            dbParsedRecords.add(ParsedRecordDaoUtil.toUpsert(recordType, record.getParsedRecord()));
+            String content = validateParsedRecord(recordType, record);
+            dbParsedRecords.add(ParsedRecordDaoUtil.toUpsert(recordType, record.getParsedRecord(), content));
           } catch (Exception e) {
             // create error record and remove from record
             Object content = Optional.ofNullable(record.getParsedRecord())
@@ -1163,12 +1195,13 @@ public class RecordDaoImpl implements RecordDao {
     List<Sql> recordUpdates = new ArrayList<>();
     List<Sql> parsedRecordUpdates = new ArrayList<>();
 
-    recordCollection.getRecords().forEach(aRecord ->
-      formUpdateConditions(aRecord, records, recordUpdates, parsedRecordUpdates, errorMessages));
-
     List<Record> processedRecords = recordCollection.getRecords();
 
-    return getQueryExecutor(tenantId).transaction(txQE -> txQE.executeAll(recordUpdates)
+    return onWorker(() -> {
+      processedRecords.forEach(aRecord ->
+        formUpdateConditions(aRecord, records, recordUpdates, parsedRecordUpdates, errorMessages));
+      return null;
+    }).compose(prepared -> getQueryExecutor(tenantId).transaction(txQE -> txQE.executeAll(recordUpdates)
         .compose(recordUpdateResults -> {
           // check record update results
           for (int i = 0; i < recordUpdateResults.length; i++) {
@@ -1193,7 +1226,7 @@ public class RecordDaoImpl implements RecordDao {
             .withErrorMessages(errorMessages)
             .withParsedRecords(recordsUpdated.stream().map(Record::getParsedRecord).toList())
             .withTotalRecords(recordsUpdated.size());
-        }))
+        })))
       .onSuccess(v -> LOG.debug("updateParsedRecords:: Parsed records update was successful"))
       .onFailure(e -> LOG.warn("updateParsedRecords:: Error during update of parsed records", e));
   }
@@ -1242,9 +1275,7 @@ public class RecordDaoImpl implements RecordDao {
 
     try {
       RecordType recordType = toRecordType(aRecord.getRecordType().name());
-      recordType.formatRecord(aRecord);
-
-      JsonObject content = ParsedRecordDaoUtil.normalize(aRecord.getParsedRecord().getContent());
+      String content = validateParsedRecord(recordType, aRecord);
       UUID parsedRecordId = UUID.fromString(aRecord.getParsedRecord().getId());
       parsedRecordUpdates.add(ParsedRecordDaoUtil.toUpdate(recordType, parsedRecordId, content));
 
@@ -1676,16 +1707,15 @@ public class RecordDaoImpl implements RecordDao {
   private Future<ParsedRecord> insertOrUpdateParsedRecord(QueryExecutor queryExecutor, Record record) {
     try {
       LOG.trace("insertOrUpdateParsedRecord:: Inserting or updating {} parsed record", record.getRecordType());
-      // attempt to format record to validate
       RecordType recordType = toRecordType(record.getRecordType().name());
-      recordType.formatRecord(record);
+      validateParsedRecord(recordType, record);
       return ParsedRecordDaoUtil.save(queryExecutor, record.getParsedRecord(), ParsedRecordDaoUtil.toRecordType(record))
         .map(parsedRecord -> {
           record.withLeaderRecordStatus(ParsedRecordDaoUtil.getLeaderStatus(record.getParsedRecord()));
           return parsedRecord;
         });
     } catch (Exception e) {
-      LOG.warn("insertOrUpdateParsedRecord:: Couldn't format {} record", record.getRecordType(), e);
+      LOG.warn("insertOrUpdateParsedRecord:: Invalid {} record", record.getRecordType(), e);
       record.withErrorRecord(new ErrorRecord()
         .withId(record.getId())
         .withDescription(e.getMessage())

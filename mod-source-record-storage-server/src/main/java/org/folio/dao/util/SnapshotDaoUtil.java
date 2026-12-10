@@ -1,9 +1,9 @@
 package org.folio.dao.util;
 
-import static org.folio.dao.sql.SqlValues.toOffsetDateTime;
-import static org.folio.dao.sql.SqlValues.uuidOrNull;
 import static java.lang.String.format;
 import static java.util.stream.Collectors.joining;
+import static org.folio.dao.sql.SqlValues.toOffsetDateTime;
+import static org.folio.dao.sql.SqlValues.uuidOrNull;
 import static org.folio.dao.table.SnapshotsTable.COLUMNS;
 import static org.folio.dao.table.SnapshotsTable.CREATED_BY_USER_ID;
 import static org.folio.dao.table.SnapshotsTable.CREATED_DATE;

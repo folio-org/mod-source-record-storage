@@ -1,7 +1,5 @@
 package org.folio.dao;
 
-import static org.folio.dao.sql.SqlValues.toOffsetDateTime;
-import static org.folio.dao.sql.SqlValues.uuidOrNull;
 import io.vertx.core.Future;
 import io.vertx.sqlclient.Row;
 import org.apache.logging.log4j.LogManager;
@@ -21,6 +19,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static java.lang.String.format;
+import static org.folio.dao.sql.SqlValues.toOffsetDateTime;
+import static org.folio.dao.sql.SqlValues.uuidOrNull;
 import static org.folio.dao.table.AsyncMigrationJobsTable.COMPLETED_DATE;
 import static org.folio.dao.table.AsyncMigrationJobsTable.ERROR;
 import static org.folio.dao.table.AsyncMigrationJobsTable.ID;

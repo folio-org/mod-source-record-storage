@@ -1,9 +1,9 @@
 package org.folio.dao;
 
-import static org.folio.dao.sql.SqlValues.toOffsetDateTime;
-import static org.folio.dao.sql.SqlValues.uuidOrNull;
 import static java.lang.String.format;
 import static java.util.Collections.emptyList;
+import static org.folio.dao.sql.SqlValues.toOffsetDateTime;
+import static org.folio.dao.sql.SqlValues.uuidOrNull;
 import static org.folio.dao.util.AdvisoryLockUtil.acquireLock;
 import static org.folio.dao.util.ErrorRecordDaoUtil.ERROR_RECORD_CONTENT;
 import static org.folio.dao.util.ParsedRecordDaoUtil.PARSED_RECORD_CONTENT;

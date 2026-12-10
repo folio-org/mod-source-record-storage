@@ -1,10 +1,10 @@
 package org.folio.dao.util;
 
-import static org.folio.dao.sql.SqlValues.toOffsetDateTime;
-import static org.folio.dao.sql.SqlValues.uuidOrNull;
 import static com.google.common.base.CaseFormat.LOWER_CAMEL;
 import static com.google.common.base.CaseFormat.LOWER_UNDERSCORE;
 import static java.lang.String.format;
+import static org.folio.dao.sql.SqlValues.toOffsetDateTime;
+import static org.folio.dao.sql.SqlValues.uuidOrNull;
 
 import static org.folio.dao.table.RecordsTable.CREATED_BY_USER_ID;
 import static org.folio.dao.table.RecordsTable.CREATED_DATE;

@@ -1,7 +1,7 @@
 package org.folio.dao.util;
 
-import static org.folio.dao.sql.SqlValues.uuidOrNull;
 import static java.lang.String.format;
+import static org.folio.dao.sql.SqlValues.uuidOrNull;
 
 import java.util.Objects;
 import java.util.Optional;

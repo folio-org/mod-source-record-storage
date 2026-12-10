@@ -44,6 +44,7 @@ import io.vertx.sqlclient.Row;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -65,7 +66,6 @@ import net.sf.jsqlparser.expression.Expression;
 import net.sf.jsqlparser.expression.operators.relational.ParenthesedExpressionList;
 import net.sf.jsqlparser.parser.CCJSqlParserUtil;
 import org.apache.commons.collections4.CollectionUtils;
-import org.apache.commons.lang3.text.StrSubstitutor;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -152,20 +152,6 @@ public class RecordDaoImpl implements RecordDao {
   private static final int RECORDS_LIMIT = Integer.parseInt(System.getProperty("RECORDS_READING_LIMIT", "999"));
   static final int INDEXERS_DELETION_LOCK_NAMESPACE_ID = "delete_marc_indexers".hashCode();
 
-  /*
-   * Qualifier and comparison part are independent match profile options: either, both or neither may be set.
-   * qualifierCondition expands to an empty string when no qualifier is configured, and comparisonValue
-   * expands to the bare value column when no comparison part is configured
-   */
-  public static final String QUALIFIER_CONDITION_TEMPLATE = "\"{partition}\".\"value\" LIKE {qualifier} AND ";
-  public static final String CONTROL_FIELD_CONDITION_TEMPLATE =
-    "{qualifierCondition}{comparisonValue} in ({value})";
-  public static final String DATA_FIELD_CONDITION_TEMPLATE =
-    "{qualifierCondition}{comparisonValue} in ({value})"
-      + " and \"{partition}\".\"ind1\" LIKE '{ind1}'"
-      + " and \"{partition}\".\"ind2\" LIKE '{ind2}'"
-      + " and \"{partition}\".\"subfield_no\" = '{subfield}'";
-  private static final String VALUE_IN_SINGLE_QUOTES = "'%s'";
   private static final String RECORD_NOT_FOUND_BY_ID_TYPE = "Record with %s id: %s was not found";
   private static final String INVALID_PARSED_RECORD_MESSAGE_TEMPLATE = "Record %s has invalid parsed record; %s";
   private static final String WILDCARD = "*";
@@ -297,30 +283,38 @@ public class RecordDaoImpl implements RecordDao {
   }
 
 
+  /**
+   * The condition of a MARC field match on the index rows of the field: the values, the qualifier pattern,
+   * the indicators and the subfield code are bound, only the partition and the comparison expression are SQL text.
+   * Qualifier and comparison part are independent match profile options: either, both or neither may be set.
+   *
+   * @param partition alias or name of the {@code marc_indexers_<tag>} partition of the field
+   * @return the condition; it matches nothing when the match field has no values
+   */
   private SqlCondition getMatchedFieldCondition(MatchField matchedField, String partition) {
-    Map<String, String> params = new HashMap<>();
-    params.put("partition", partition);
-    params.put("value", getValueInSqlFormat(matchedField.getValue()));
-    params.put("comparisonValue", getComparisonValue(matchedField.getComparisonPartType()));
-    params.put("qualifierCondition", getQualifierCondition(matchedField.getQualifierMatch()));
-    if (matchedField.getQualifierMatch() != null) {
-      params.put("qualifier", getSqlQualifier(matchedField.getQualifierMatch()));
+    List<String> values = getValuesAsList(matchedField.getValue());
+    if (values.isEmpty()) {
+      return SqlCondition.alwaysFalse();
     }
+    String placeholders = String.join(", ", Collections.nCopies(values.size(), "?"));
+    SqlCondition condition = SqlCondition.of(
+      getComparisonValue(matchedField.getComparisonPartType(), partition) + " IN (" + placeholders + ")", values);
 
-    String sql;
-    if (matchedField.isControlField()) {
-      sql = StrSubstitutor.replace(CONTROL_FIELD_CONDITION_TEMPLATE, params, "{", "}");
-    } else {
-      params.put("ind1", getSqlInd(matchedField.getInd1()));
-      params.put("ind2", getSqlInd(matchedField.getInd2()));
-      params.put("subfield", matchedField.getSubfield());
-      sql = StrSubstitutor.replace(DATA_FIELD_CONDITION_TEMPLATE, params, "{", "}");
+    if (matchedField.getQualifierMatch() != null) {
+      condition = SqlCondition.of(partitionColumn(partition, "value") + " LIKE ?",
+        getSqlQualifier(matchedField.getQualifierMatch())).and(condition);
     }
-    return SqlCondition.of(sql);
+    if (!matchedField.isControlField()) {
+      condition = condition
+        .and(SqlCondition.of(partitionColumn(partition, "ind1") + " LIKE ?", getSqlInd(matchedField.getInd1())))
+        .and(SqlCondition.of(partitionColumn(partition, "ind2") + " LIKE ?", getSqlInd(matchedField.getInd2())))
+        .and(SqlCondition.of(partitionColumn(partition, "subfield_no") + " = ?", matchedField.getSubfield()));
+    }
+    return condition;
   }
 
-  private static String getQualifierCondition(MatchField.QualifierMatch qualifierMatch) {
-    return qualifierMatch == null ? StringUtils.EMPTY : QUALIFIER_CONDITION_TEMPLATE;
+  private static String partitionColumn(String partition, String column) {
+    return quote(partition) + "." + quote(column);
   }
 
   /*
@@ -335,17 +329,16 @@ public class RecordDaoImpl implements RecordDao {
    * \w is [[:alnum:]_], hence the extra |_ to drop underscores. MatchExpressionUtil in
    * data-import-processing-core normalizes the incoming value and is kept aligned with this.
    */
-  private static String getComparisonValue(Filter.ComparisonPartType comparisonPartType) {
-
-    String defaultValue = "\"{partition}\".\"value\"";
+  private static String getComparisonValue(Filter.ComparisonPartType comparisonPartType, String partition) {
+    String value = partitionColumn(partition, "value");
     if (comparisonPartType == null) {
-      return defaultValue;
+      return value;
     }
 
     return switch (comparisonPartType) {
-      case ALPHANUMERICS_ONLY -> "regexp_replace(\"{partition}\".\"value\", '[^\\w]|_', '', 'g')";
-      case NUMERICS_ONLY -> "regexp_replace(\"{partition}\".\"value\", '[^\\d]', '', 'g')";
-      default -> defaultValue;
+      case ALPHANUMERICS_ONLY -> "regexp_replace(" + value + ", '[^\\w]|_', '', 'g')";
+      case NUMERICS_ONLY -> "regexp_replace(" + value + ", '[^\\d]', '', 'g')";
+      default -> value;
     };
   }
 
@@ -362,24 +355,12 @@ public class RecordDaoImpl implements RecordDao {
     var value = qualifierMatch.value();
 
     return switch (qualifierMatch.qualifier()) {
-      case BEGINS_WITH -> "'" + value + "%'";
-      case ENDS_WITH -> "'%" + value + "'";
-      case CONTAINS -> "'%" + value + "%'";
+      case BEGINS_WITH -> value + PERCENT;
+      case ENDS_WITH -> PERCENT + value;
+      case CONTAINS -> PERCENT + value + PERCENT;
     };
   }
 
-  private String getValueInSqlFormat(Value<?> value) {
-    if (Value.ValueType.STRING.equals(value.getType())) {
-      return format(VALUE_IN_SINGLE_QUOTES, value.getValue());
-    }
-    if (Value.ValueType.LIST.equals(value.getType())) {
-      List<String> listOfValues = ((ListValue) value).getValue().stream()
-        .map(v -> format(VALUE_IN_SINGLE_QUOTES, v))
-        .toList();
-      return StringUtils.join(listOfValues, ", ");
-    }
-    return StringUtils.EMPTY;
-  }
 
   @Override
   public Future<Integer> countRecords(RecordFilter filter, String tenantId) {

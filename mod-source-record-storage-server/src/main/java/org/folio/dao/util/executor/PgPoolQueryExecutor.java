@@ -22,11 +22,7 @@ import org.jooq.conf.Settings;
 import org.jooq.impl.DSL;
 
 import java.nio.channels.ClosedChannelException;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -45,6 +41,8 @@ public class PgPoolQueryExecutor implements QueryExecutor {
   private static final DSLContext dslContext = DSL.using(SQLDialect.POSTGRES, new Settings()
     .withParamType(ParamType.NAMED)
     .withRenderNamedParamPrefix("$"));
+
+  private static final DSLContext INDEXED_DSL_CONTEXT = DSL.using(SQLDialect.POSTGRES);
 
   private final Pool pool;
   private final int numRetries;
@@ -76,7 +74,7 @@ public class PgPoolQueryExecutor implements QueryExecutor {
 
   @Override
   public Future<int[]> executeBatch(List<Function<DSLContext, Query>> queryFunctions) {
-    return executeBatches(queryFunctions, this::executeBatch);
+    return executeAll(toStatements(queryFunctions));
   }
 
   /**
@@ -93,33 +91,13 @@ public class PgPoolQueryExecutor implements QueryExecutor {
   }
 
   /**
-   * Renders the queries, groups the ones that render the same SQL and runs each group with {@code batchRunner}.
+   * Renders jOOQ queries as {@link Sql} with {@code ?} placeholders, for {@link #executeAll(List)}.
    */
-  private static Future<int[]> executeBatches(List<Function<DSLContext, Query>> queryFunctions,
-                                              BiFunction<String, List<Tuple>, Future<RowSet<Row>>> batchRunner) {
-    Map<String, List<Integer>> indexesBySql = new LinkedHashMap<>();
-    Map<String, List<Tuple>> tuplesBySql = new LinkedHashMap<>();
-    for (int i = 0; i < queryFunctions.size(); i++) {
-      Query query = queryFunctions.get(i).apply(dslContext);
-      indexesBySql.computeIfAbsent(query.getSQL(), sql -> new ArrayList<>()).add(i);
-      tuplesBySql.computeIfAbsent(query.getSQL(), sql -> new ArrayList<>()).add(Tuple.from(query.getBindValues()));
-    }
-
-    int[] updateCounts = new int[queryFunctions.size()];
-    Future<Void> chain = Future.succeededFuture();
-    for (var entry : tuplesBySql.entrySet()) {
-      List<Integer> indexes = indexesBySql.get(entry.getKey());
-      chain = chain.compose(v -> batchRunner.apply(entry.getKey(), entry.getValue()))
-        .map(rowSet -> {
-          var current = rowSet;
-          for (int index : indexes) {
-            updateCounts[index] = current.rowCount();
-            current = current.next();
-          }
-          return null;
-        });
-    }
-    return chain.map(v -> updateCounts);
+  private static List<Sql> toStatements(List<Function<DSLContext, Query>> queryFunctions) {
+    return queryFunctions.stream()
+      .map(queryFunction -> queryFunction.apply(INDEXED_DSL_CONTEXT))
+      .map(query -> Sql.of(query.getSQL(), query.getBindValues()))
+      .toList();
   }
 
   /**
@@ -196,7 +174,7 @@ public class PgPoolQueryExecutor implements QueryExecutor {
 
     @Override
     public Future<int[]> executeBatch(List<Function<DSLContext, Query>> queryFunctions) {
-      return executeBatches(queryFunctions, this::executeBatch);
+      return executeAll(toStatements(queryFunctions));
     }
 
   }

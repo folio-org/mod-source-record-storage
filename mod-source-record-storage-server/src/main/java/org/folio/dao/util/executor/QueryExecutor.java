@@ -8,7 +8,10 @@ import org.folio.dao.sql.Sql;
 import org.jooq.DSLContext;
 import org.jooq.Query;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 
 /**
@@ -55,5 +58,39 @@ public interface QueryExecutor {
    * @return {@link Future} with the update count of each query, in the order of {@code queryFunctions}
    */
   Future<int[]> executeBatch(List<Function<DSLContext, Query>> queryFunctions);
+
+  /**
+   * Executes statements as batches: the statements with the same SQL text are sent together as one batch
+   * of their bind values, the others as separate batches, in the order of their first appearance.
+   *
+   * @param statements statements to execute, may be empty
+   * @return {@link Future} with the update count of each statement, in the order of {@code statements}
+   */
+  default Future<int[]> executeAll(List<Sql> statements) {
+    Map<String, List<Integer>> indexesBySql = new LinkedHashMap<>();
+    Map<String, List<Tuple>> tuplesBySql = new LinkedHashMap<>();
+    for (int i = 0; i < statements.size(); i++) {
+      Sql statement = statements.get(i);
+      String sql = statement.toPostgres();
+      indexesBySql.computeIfAbsent(sql, key -> new ArrayList<>()).add(i);
+      tuplesBySql.computeIfAbsent(sql, key -> new ArrayList<>()).add(statement.toTuple());
+    }
+
+    int[] updateCounts = new int[statements.size()];
+    Future<Void> chain = Future.succeededFuture();
+    for (var entry : tuplesBySql.entrySet()) {
+      List<Integer> indexes = indexesBySql.get(entry.getKey());
+      chain = chain.compose(v -> executeBatch(entry.getKey(), entry.getValue()))
+        .map(rowSet -> {
+          var current = rowSet;
+          for (int index : indexes) {
+            updateCounts[index] = current.rowCount();
+            current = current.next();
+          }
+          return null;
+        });
+    }
+    return chain.map(v -> updateCounts);
+  }
 
 }

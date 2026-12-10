@@ -20,18 +20,16 @@ import io.vertx.sqlclient.RowSet;
 import io.vertx.sqlclient.SqlResult;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import javax.ws.rs.BadRequestException;
 import javax.ws.rs.NotFoundException;
 import org.apache.commons.lang3.StringUtils;
+import org.folio.dao.sql.ColumnValues;
 import org.folio.dao.sql.OrderBy;
 import org.folio.dao.sql.Sql;
 import org.folio.dao.sql.SqlCondition;
@@ -105,14 +103,9 @@ public final class SnapshotDaoUtil {
    * @return future with updated Snapshot
    */
   public static Future<Snapshot> save(QueryExecutor queryExecutor, Snapshot snapshot) {
-    Map<String, Object> values = toColumnValues(setProcessingStartedDate(snapshot));
-    String columns = String.join(", ", values.keySet());
-    String updates = values.keySet().stream()
-      .map(column -> column + " = EXCLUDED." + column)
-      .collect(joining(", "));
-    return queryExecutor.execute(Sql.of("INSERT INTO " + TABLE + " (" + columns + ") VALUES ")
-        .append(toValuesRow(values))
-        .append(" ON CONFLICT (" + ID + ") DO UPDATE SET " + updates + " RETURNING *"))
+    return queryExecutor.execute(toColumnValues(setProcessingStartedDate(snapshot), false)
+        .toUpsert(TABLE, ID)
+        .append(" RETURNING *"))
       .map(SnapshotDaoUtil::toSingleSnapshot);
   }
 
@@ -128,9 +121,10 @@ public final class SnapshotDaoUtil {
       return Future.succeededFuture(List.of());
     }
     List<Sql> rows = snapshots.stream()
-      .map(snapshot -> toValuesRow(toAllColumnValues(setProcessingStartedDate(snapshot))))
+      .map(snapshot -> toColumnValues(setProcessingStartedDate(snapshot), true).toValuesRow())
       .toList();
-    return queryExecutor.execute(Sql.of("INSERT INTO " + TABLE + " (" + String.join(", ", COLUMNS) + ") VALUES ")
+    String columns = COLUMNS.stream().map(ColumnValues::quote).collect(joining(", "));
+    return queryExecutor.execute(Sql.of("INSERT INTO " + TABLE + " (" + columns + ") VALUES ")
         .append(Sql.join(", ", rows))
         .append(" RETURNING *"))
       .map(SnapshotDaoUtil::toSnapshots);
@@ -144,13 +138,10 @@ public final class SnapshotDaoUtil {
    * @return future of updated Snapshot
    */
   public static Future<Snapshot> update(QueryExecutor queryExecutor, Snapshot snapshot) {
-    Map<String, Object> values = toColumnValues(setProcessingStartedDate(snapshot));
-    List<Sql> assignments = values.entrySet().stream()
-      .map(entry -> Sql.of(entry.getKey() + " = ").append(toPlaceholder(entry.getKey(), entry.getValue())))
-      .toList();
-    return queryExecutor.execute(Sql.of("UPDATE " + TABLE + " SET ")
-        .append(Sql.join(", ", assignments))
-        .append(" WHERE " + ID + " = ? RETURNING *", UUID.fromString(snapshot.getJobExecutionId())))
+    SqlCondition byId = SqlCondition.of(ID + " = ?", UUID.fromString(snapshot.getJobExecutionId()));
+    return queryExecutor.execute(toColumnValues(setProcessingStartedDate(snapshot), false)
+        .toUpdate(TABLE, byId)
+        .append(" RETURNING *"))
       .map(SnapshotDaoUtil::toSingleOptionalSnapshot)
       .map(optionalSnapshot -> optionalSnapshot.orElseThrow(
         () -> new NotFoundException(format(SNAPSHOT_NOT_FOUND_TEMPLATE, snapshot.getJobExecutionId()))));
@@ -245,49 +236,25 @@ public final class SnapshotDaoUtil {
   }
 
   /**
-   * The values of the properties that are set, by column, in table order.
+   * The column values of a snapshot, in table order.
+   *
+   * @param allColumns true: every column, null when the property is not set;
+   *                   false: only the columns of the properties that are set, so that the others are not overwritten
    */
-  private static Map<String, Object> toColumnValues(Snapshot snapshot) {
-    Map<String, Object> values = new LinkedHashMap<>();
-    toAllColumnValues(snapshot).forEach((column, value) -> {
-      if (value != null) {
-        values.put(column, value);
-      }
-    });
-    return values;
-  }
-
-  /**
-   * The values of all the columns, null when not set, in table order.
-   */
-  private static Map<String, Object> toAllColumnValues(Snapshot snapshot) {
-    Map<String, Object> values = new LinkedHashMap<>();
-    values.put(ID, StringUtils.isNotEmpty(snapshot.getJobExecutionId()) ? UUID.fromString(snapshot.getJobExecutionId()) : null);
-    values.put(STATUS, Objects.nonNull(snapshot.getStatus()) ? snapshot.getStatus().value() : null);
-    values.put(PROCESSING_STARTED_DATE, toOffsetDateTime(snapshot.getProcessingStartedDate()));
-    Metadata metadata = snapshot.getMetadata();
-    values.put(CREATED_BY_USER_ID, metadata != null ? toUuid(metadata.getCreatedByUserId()) : null);
-    values.put(CREATED_DATE, metadata != null ? toOffsetDateTime(metadata.getCreatedDate()) : null);
-    values.put(UPDATED_BY_USER_ID, metadata != null ? toUuid(metadata.getUpdatedByUserId()) : null);
-    values.put(UPDATED_DATE, metadata != null ? toOffsetDateTime(metadata.getUpdatedDate()) : null);
-    return values;
-  }
-
-  /**
-   * {@code (?, ?::job_execution_status, ...)} with the values bound.
-   */
-  private static Sql toValuesRow(Map<String, Object> values) {
-    List<Sql> placeholders = new ArrayList<>();
-    values.forEach((column, value) -> placeholders.add(toPlaceholder(column, value)));
-    return Sql.of("(").append(Sql.join(", ", placeholders)).append(")");
-  }
-
-  private static Sql toPlaceholder(String column, Object value) {
-    return Sql.of(STATUS.equals(column) ? "?::" + STATUS_TYPE : "?", value);
+  private static ColumnValues toColumnValues(Snapshot snapshot, boolean allColumns) {
+    Metadata metadata = Objects.requireNonNullElseGet(snapshot.getMetadata(), Metadata::new);
+    return ColumnValues.of(!allColumns)
+      .set(ID, toUuid(snapshot.getJobExecutionId()))
+      .set(STATUS, Objects.nonNull(snapshot.getStatus()) ? snapshot.getStatus().value() : null, STATUS_TYPE)
+      .set(PROCESSING_STARTED_DATE, toOffsetDateTime(snapshot.getProcessingStartedDate()))
+      .set(CREATED_BY_USER_ID, toUuid(metadata.getCreatedByUserId()))
+      .set(CREATED_DATE, toOffsetDateTime(metadata.getCreatedDate()))
+      .set(UPDATED_BY_USER_ID, toUuid(metadata.getUpdatedByUserId()))
+      .set(UPDATED_DATE, toOffsetDateTime(metadata.getUpdatedDate()));
   }
 
   private static UUID toUuid(String value) {
-    return value != null ? UUID.fromString(value) : null;
+    return StringUtils.isNotEmpty(value) ? UUID.fromString(value) : null;
   }
 
   private static OffsetDateTime toOffsetDateTime(Date date) {

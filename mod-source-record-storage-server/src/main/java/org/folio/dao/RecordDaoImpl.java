@@ -88,6 +88,10 @@ import org.apache.commons.lang3.text.StrSubstitutor;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.folio.dao.sql.ColumnValues;
+import org.folio.dao.sql.Sql;
+import org.folio.dao.sql.SqlCondition;
+import org.folio.dao.table.RecordsTable;
 import org.folio.dao.util.executor.QueryExecutor;
 import org.folio.dao.util.CompositeMatchField;
 import org.folio.dao.util.ErrorRecordDaoUtil;
@@ -127,8 +131,6 @@ import org.folio.rest.jaxrs.model.StrippedParsedRecord;
 import org.folio.rest.jaxrs.model.StrippedParsedRecordCollection;
 import org.folio.rest.jooq.enums.JobExecutionStatus;
 import org.folio.rest.jooq.enums.RecordState;
-import org.folio.rest.jooq.tables.records.ErrorRecordsLbRecord;
-import org.folio.rest.jooq.tables.records.RawRecordsLbRecord;
 import org.folio.rest.jooq.tables.records.RecordsLbRecord;
 import org.folio.services.RecordSearchParameters;
 import org.folio.services.domainevent.RecordDomainEventPublisher;
@@ -152,8 +154,6 @@ import org.jooq.SelectJoinStep;
 import org.jooq.SortOrder;
 import org.jooq.Table;
 import org.jooq.TableLike;
-import org.jooq.UpdateSetFirstStep;
-import org.jooq.UpdateSetMoreStep;
 import org.jooq.conf.ParamType;
 import org.jooq.impl.DSL;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -875,9 +875,9 @@ public class RecordDaoImpl implements RecordDao {
         // extract db records to save
         Set<UUID> matchedIds = new HashSet<>();
         List<RecordsLbRecord> dbRecords = new ArrayList<>();
-        List<RawRecordsLbRecord> dbRawRecords = new ArrayList<>();
-        List<org.jooq.Record> dbParsedRecords = new ArrayList<>();
-        List<ErrorRecordsLbRecord> dbErrorRecords = new ArrayList<>();
+        List<Sql> dbRawRecords = new ArrayList<>();
+        List<Sql> dbParsedRecords = new ArrayList<>();
+        List<Sql> dbErrorRecords = new ArrayList<>();
 
         List<String> errorMessages = validateAndExtractDatabasePersistRecords(modifiedRecords.getRecords(), recordType,
           matchedIds, dbRecords, dbRawRecords, dbParsedRecords, dbErrorRecords);
@@ -909,9 +909,9 @@ public class RecordDaoImpl implements RecordDao {
                                               RecordType recordType,
                                               Set<UUID> matchedIds,
                                               List<RecordsLbRecord> dbRecords,
-                                              List<RawRecordsLbRecord> dbRawRecords,
-                                              List<org.jooq.Record> dbParsedRecords,
-                                              List<ErrorRecordsLbRecord> dbErrorRecords,
+                                              List<Sql> dbRawRecords,
+                                              List<Sql> dbParsedRecords,
+                                              List<Sql> dbErrorRecords,
                                               boolean generationFromLookup) {
     LOG.info("persistDatabaseRecords:: dbRecords: {}", dbRecords.size());
 
@@ -955,12 +955,11 @@ public class RecordDaoImpl implements RecordDao {
       .compose(v -> txQE.executeBatch(toQueryFunctions(dbRecords, RecordDaoImpl::insertRecordQuery)))
       .recover(RecordDaoImpl::mapUniqueViolation)
       // batch insert raw records
-      .compose(v -> txQE.executeBatch(toQueryFunctions(dbRawRecords, RecordDaoImpl::upsertRawRecordQuery)))
+      .compose(v -> txQE.executeAll(dbRawRecords))
       // batch insert parsed records
-      .compose(v -> txQE.executeBatch(toQueryFunctions(dbParsedRecords,
-        (dsl, dbParsedRecord) -> ParsedRecordDaoUtil.upsertQuery(dsl, recordType, dbParsedRecord))))
+      .compose(v -> txQE.executeAll(dbParsedRecords))
       // batch insert error records
-      .compose(v -> txQE.executeBatch(toQueryFunctions(dbErrorRecords, RecordDaoImpl::upsertErrorRecordQuery)))
+      .compose(v -> txQE.executeAll(dbErrorRecords))
       .mapEmpty();
   }
 
@@ -977,34 +976,15 @@ public class RecordDaoImpl implements RecordDao {
     return dsl.insertInto(RECORDS_LB).set(dbRecord);
   }
 
-  private static Query upsertRawRecordQuery(DSLContext dsl, RawRecordsLbRecord dbRecord) {
-    dbRecord.changed(true);
-    return dsl.insertInto(RAW_RECORDS_LB)
-      .set(dbRecord)
-      .onConflict(RAW_RECORDS_LB.ID)
-      .doUpdate()
-      .set(RAW_RECORDS_LB.CONTENT, DSL.excluded(RAW_RECORDS_LB.CONTENT));
-  }
-
-  private static Query upsertErrorRecordQuery(DSLContext dsl, ErrorRecordsLbRecord dbRecord) {
-    dbRecord.changed(true);
-    return dsl.insertInto(ERROR_RECORDS_LB)
-      .set(dbRecord)
-      .onConflict(ERROR_RECORDS_LB.ID)
-      .doUpdate()
-      .set(ERROR_RECORDS_LB.CONTENT, DSL.excluded(ERROR_RECORDS_LB.CONTENT))
-      .set(ERROR_RECORDS_LB.DESCRIPTION, DSL.excluded(ERROR_RECORDS_LB.DESCRIPTION));
-  }
-
   private Future<RecordsBatchResponse> saveRecords(RecordCollection recordCollection, String snapshotId, RecordType recordType,
                                                    String tenantId) {
     // the validation failures must be reported as a failed future, like the failures of the database
     return Future.<Void>succeededFuture().compose(v -> {
       Set<UUID> matchedIds = new HashSet<>();
       List<RecordsLbRecord> dbRecords = new ArrayList<>();
-      List<RawRecordsLbRecord> dbRawRecords = new ArrayList<>();
-      List<org.jooq.Record> dbParsedRecords = new ArrayList<>();
-      List<ErrorRecordsLbRecord> dbErrorRecords = new ArrayList<>();
+      List<Sql> dbRawRecords = new ArrayList<>();
+      List<Sql> dbParsedRecords = new ArrayList<>();
+      List<Sql> dbErrorRecords = new ArrayList<>();
 
       // make sure only one snapshot id
       var snapshotIdsAreDifferent = recordCollection.getRecords().stream()
@@ -1040,9 +1020,9 @@ public class RecordDaoImpl implements RecordDao {
                                                                 RecordType recordType,
                                                                 Set<UUID> matchedIds,
                                                                 List<RecordsLbRecord> dbRecords,
-                                                                List<RawRecordsLbRecord> dbRawRecords,
-                                                                List<org.jooq.Record> dbParsedRecords,
-                                                                List<ErrorRecordsLbRecord> dbErrorRecords) {
+                                                                List<Sql> dbRawRecords,
+                                                                List<Sql> dbParsedRecords,
+                                                                List<Sql> dbErrorRecords) {
     List<String> errorMessages = new ArrayList<>();
     records.stream()
       .map(RecordDaoUtil::ensureRecordHasId)
@@ -1059,8 +1039,7 @@ public class RecordDaoImpl implements RecordDao {
         if (Objects.nonNull(record.getParsedRecord())) {
           try {
             recordType.formatRecord(record);
-            org.jooq.Record dbParsedRecord = recordType.toDatabaseRecord2(record.getParsedRecord());
-            dbParsedRecords.add(dbParsedRecord);
+            dbParsedRecords.add(ParsedRecordDaoUtil.toUpsert(recordType, record.getParsedRecord()));
           } catch (Exception e) {
             // create error record and remove from record
             Object content = Optional.ofNullable(record.getParsedRecord())
@@ -1078,11 +1057,11 @@ public class RecordDaoImpl implements RecordDao {
         }
 
         if (Objects.nonNull(record.getRawRecord())) {
-          dbRawRecords.add(RawRecordDaoUtil.toDatabaseRawRecord(record.getRawRecord()));
+          dbRawRecords.add(RawRecordDaoUtil.toUpsert(record.getRawRecord()));
         }
 
         if (Objects.nonNull(record.getErrorRecord())) {
-          dbErrorRecords.add(ErrorRecordDaoUtil.toDatabaseErrorRecord(record.getErrorRecord()));
+          dbErrorRecords.add(ErrorRecordDaoUtil.toUpsert(record.getErrorRecord()));
         }
 
         dbRecords.add(RecordDaoUtil.toDatabaseRecord(record));
@@ -1295,15 +1274,15 @@ public class RecordDaoImpl implements RecordDao {
     List<Record> records = new ArrayList<>();
     List<String> errorMessages = new ArrayList<>();
 
-    List<Function<DSLContext, Query>> recordUpdates = new ArrayList<>();
-    List<Function<DSLContext, Query>> parsedRecordUpdates = new ArrayList<>();
+    List<Sql> recordUpdates = new ArrayList<>();
+    List<Sql> parsedRecordUpdates = new ArrayList<>();
 
     recordCollection.getRecords().forEach(aRecord ->
       formUpdateConditions(aRecord, records, recordUpdates, parsedRecordUpdates, errorMessages));
 
     List<Record> processedRecords = recordCollection.getRecords();
 
-    return getQueryExecutor(tenantId).transaction(txQE -> txQE.executeBatch(recordUpdates)
+    return getQueryExecutor(tenantId).transaction(txQE -> txQE.executeAll(recordUpdates)
         .compose(recordUpdateResults -> {
           // check record update results
           for (int i = 0; i < recordUpdateResults.length; i++) {
@@ -1311,7 +1290,7 @@ public class RecordDaoImpl implements RecordDao {
               errorMessages.add(format("Record with id %s was not updated", records.get(i).getId()));
             }
           }
-          return txQE.executeBatch(parsedRecordUpdates);
+          return txQE.executeAll(parsedRecordUpdates);
         })
         .map(parsedRecordUpdateResults -> {
           // check parsed record update results
@@ -1334,13 +1313,11 @@ public class RecordDaoImpl implements RecordDao {
   }
 
   private static void formUpdateConditions(Record aRecord, List<Record> records,
-                                           List<Function<DSLContext, Query>> recordUpdates,
-                                           List<Function<DSLContext, Query>> parsedRecordUpdates,
+                                           List<Sql> recordUpdates,
+                                           List<Sql> parsedRecordUpdates,
                                            List<String> errorMessages) {
-    UpdateSetFirstStep<RecordsLbRecord> updateFirstStep = DSL.update(RECORDS_LB);
-    UpdateSetMoreStep<RecordsLbRecord> updateStep = null;
-
-    // check for external record properties to update
+    // only the external record properties that are set are updated
+    ColumnValues recordValues = ColumnValues.skippingNulls();
     ExternalIdsHolder externalIdsHolder = aRecord.getExternalIdsHolder();
     AdditionalInfo additionalInfo = aRecord.getAdditionalInfo();
     Metadata metadata = aRecord.getMetadata();
@@ -1349,48 +1326,32 @@ public class RecordDaoImpl implements RecordDao {
       var recordType = aRecord.getRecordType();
       String externalId = getExternalId(externalIdsHolder, recordType);
       String externalHrid = getExternalHrid(externalIdsHolder, recordType);
-      if (StringUtils.isNotEmpty(externalId)) {
-        updateStep = updateFirstStep
-          .set(RECORDS_LB.EXTERNAL_ID, UUID.fromString(externalId));
-      }
-      if (StringUtils.isNotEmpty(externalHrid)) {
-        updateStep = (Objects.isNull(updateStep) ? updateFirstStep : updateStep)
-          .set(RECORDS_LB.EXTERNAL_HRID, externalHrid);
-      }
+      recordValues
+        .set(RecordsTable.EXTERNAL_ID, StringUtils.isNotEmpty(externalId) ? UUID.fromString(externalId) : null)
+        .set(RecordsTable.EXTERNAL_HRID, StringUtils.isNotEmpty(externalHrid) ? externalHrid : null);
     }
 
-    if (Objects.nonNull(additionalInfo) && Objects.nonNull(additionalInfo.getSuppressDiscovery())) {
-      updateStep = (Objects.isNull(updateStep) ? updateFirstStep : updateStep)
-        .set(RECORDS_LB.SUPPRESS_DISCOVERY, additionalInfo.getSuppressDiscovery());
+    if (Objects.nonNull(additionalInfo)) {
+      recordValues.set(RecordsTable.SUPPRESS_DISCOVERY, additionalInfo.getSuppressDiscovery());
     }
 
     if (Objects.nonNull(metadata)) {
-      if (StringUtils.isNotEmpty(metadata.getCreatedByUserId())) {
-        updateStep = (Objects.isNull(updateStep) ? updateFirstStep : updateStep)
-          .set(RECORDS_LB.CREATED_BY_USER_ID, UUID.fromString(metadata.getCreatedByUserId()));
-      }
-      if (Objects.nonNull(metadata.getCreatedDate())) {
-        updateStep = (Objects.isNull(updateStep) ? updateFirstStep : updateStep)
-          .set(RECORDS_LB.CREATED_DATE, metadata.getCreatedDate().toInstant().atOffset(ZoneOffset.UTC));
-      }
-      if (StringUtils.isNotEmpty(metadata.getUpdatedByUserId())) {
-        updateStep = (Objects.isNull(updateStep) ? updateFirstStep : updateStep)
-          .set(RECORDS_LB.UPDATED_BY_USER_ID, UUID.fromString(metadata.getUpdatedByUserId()));
-      }
-      if (Objects.nonNull(metadata.getUpdatedDate())) {
-        updateStep = (Objects.isNull(updateStep) ? updateFirstStep : updateStep)
-          .set(RECORDS_LB.UPDATED_DATE, metadata.getUpdatedDate().toInstant().atOffset(ZoneOffset.UTC));
-      }
+      recordValues
+        .set(RecordsTable.CREATED_BY_USER_ID, StringUtils.isNotEmpty(metadata.getCreatedByUserId())
+          ? UUID.fromString(metadata.getCreatedByUserId()) : null)
+        .set(RecordsTable.CREATED_DATE, Objects.nonNull(metadata.getCreatedDate())
+          ? metadata.getCreatedDate().toInstant().atOffset(ZoneOffset.UTC) : null)
+        .set(RecordsTable.UPDATED_BY_USER_ID, StringUtils.isNotEmpty(metadata.getUpdatedByUserId())
+          ? UUID.fromString(metadata.getUpdatedByUserId()) : null)
+        .set(RecordsTable.UPDATED_DATE, Objects.nonNull(metadata.getUpdatedDate())
+          ? metadata.getUpdatedDate().toInstant().atOffset(ZoneOffset.UTC) : null);
     }
 
     // only attempt update if has id and external values to update
-    if (Objects.nonNull(updateStep) && Objects.nonNull(aRecord.getId())) {
+    if (!recordValues.isEmpty() && Objects.nonNull(aRecord.getId())) {
       records.add(aRecord);
-      var recordUpdate = updateStep.where(RECORDS_LB.ID.eq(UUID.fromString(aRecord.getId())));
-      recordUpdates.add(dsl -> {
-        recordUpdate.attach(dsl.configuration());
-        return recordUpdate;
-      });
+      recordUpdates.add(recordValues.toUpdate(RecordsTable.TABLE,
+        SqlCondition.of(RecordsTable.ID + " = ?", UUID.fromString(aRecord.getId()))));
     }
 
     try {
@@ -1399,7 +1360,7 @@ public class RecordDaoImpl implements RecordDao {
 
       JsonObject content = ParsedRecordDaoUtil.normalize(aRecord.getParsedRecord().getContent());
       UUID parsedRecordId = UUID.fromString(aRecord.getParsedRecord().getId());
-      parsedRecordUpdates.add(dsl -> ParsedRecordDaoUtil.updateQuery(dsl, recordType, parsedRecordId, content));
+      parsedRecordUpdates.add(ParsedRecordDaoUtil.toUpdate(recordType, parsedRecordId, content));
 
     } catch (Exception e) {
       errorMessages.add(format(INVALID_PARSED_RECORD_MESSAGE_TEMPLATE, aRecord.getId(), e.getMessage()));

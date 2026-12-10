@@ -8,7 +8,6 @@ import java.util.Objects;
 import io.xlate.edi.stream.EDIStreamException;
 import org.jooq.Condition;
 
-import org.folio.rest.jaxrs.model.ParsedRecord;
 import org.folio.rest.jaxrs.model.Record;
 
 /**
@@ -37,10 +36,6 @@ public enum RecordType implements ParsedRecordType {
       return filterRecordByType(this.name());
     }
 
-    @Override
-    public org.jooq.Record toDatabaseRecord2(ParsedRecord parsedRecord) {
-      return ParsedRecordDaoUtil.toDatabaseMarcRecord(parsedRecord);
-    }
   },
 
   MARC_AUTHORITY("marc_records_lb") {
@@ -59,10 +54,6 @@ public enum RecordType implements ParsedRecordType {
       return filterRecordByType(this.name()).and(RECORDS_LB.LEADER_RECORD_STATUS.isNotNull());
     }
 
-    @Override
-    public org.jooq.Record toDatabaseRecord2(ParsedRecord parsedRecord) {
-      return ParsedRecordDaoUtil.toDatabaseMarcRecord(parsedRecord);
-    }
   },
 
   MARC_HOLDING("marc_records_lb") {
@@ -74,11 +65,6 @@ public enum RecordType implements ParsedRecordType {
     @Override
     public Condition getRecordImplicitCondition() {
       return filterRecordByType(this.name());
-    }
-
-    @Override
-    public org.jooq.Record toDatabaseRecord2(ParsedRecord parsedRecord) {
-      return ParsedRecordDaoUtil.toDatabaseMarcRecord(parsedRecord);
     }
 
     @Override
@@ -112,10 +98,6 @@ public enum RecordType implements ParsedRecordType {
       return filterRecordByType(this.name());
     }
 
-    @Override
-    public org.jooq.Record toDatabaseRecord2(ParsedRecord parsedRecord) {
-      return ParsedRecordDaoUtil.toDatabaseEdifactRecord(parsedRecord);
-    }
   };
 
   private String tableName;

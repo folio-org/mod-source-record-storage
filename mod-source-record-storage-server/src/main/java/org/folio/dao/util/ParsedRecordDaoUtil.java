@@ -1,9 +1,6 @@
 package org.folio.dao.util;
 
 import static java.lang.String.format;
-import static org.jooq.impl.DSL.field;
-import static org.jooq.impl.DSL.name;
-import static org.jooq.impl.DSL.table;
 
 import java.util.Objects;
 import java.util.Optional;
@@ -13,18 +10,13 @@ import javax.ws.rs.NotFoundException;
 
 import io.vertx.sqlclient.RowSet;
 import org.apache.commons.lang3.StringUtils;
+import org.folio.dao.sql.ColumnValues;
+import org.folio.dao.sql.Sql;
+import org.folio.dao.sql.SqlCondition;
 import org.folio.dao.util.executor.QueryExecutor;
 import org.folio.rest.jaxrs.model.ErrorRecord;
 import org.folio.rest.jaxrs.model.ParsedRecord;
 import org.folio.rest.jaxrs.model.Record;
-import org.folio.rest.jooq.tables.records.EdifactRecordsLbRecord;
-import org.folio.rest.jooq.tables.records.MarcRecordsLbRecord;
-import org.jooq.Field;
-import org.jooq.DSLContext;
-import org.jooq.JSONB;
-import org.jooq.Query;
-import org.jooq.impl.DSL;
-import org.jooq.impl.SQLDataType;
 
 import io.vertx.core.Future;
 import io.vertx.core.json.JsonObject;
@@ -39,12 +31,6 @@ public final class ParsedRecordDaoUtil {
   private static final String CONTENT = "content";
   private static final String LEADER = "leader";
   private static final int LEADER_STATUS_SUBFIELD_POSITION = 5;
-
-  private static final Field<UUID> ID_FIELD = field(name(ID), UUID.class);
-  private static final Field<JsonObject> CONTENT_FIELD = field(
-    name(CONTENT),
-    SQLDataType.JSONB.asConvertedDataTypeTo(JsonObject.class, ParsedRecordDaoUtil::convertJsonObjectToJSONB)
-  );
 
   public static final String PARSED_RECORD_NOT_FOUND_TEMPLATE = "Parsed Record with id '%s' was not found";
 
@@ -62,15 +48,13 @@ public final class ParsedRecordDaoUtil {
    */
   public static Future<Optional<ParsedRecord>> findById(QueryExecutor queryExecutor, String id,
                                                         RecordType recordType) {
-    return queryExecutor.execute(dsl -> dsl
-        .select(ID_FIELD, CONTENT_FIELD)
-        .from(table(name(recordType.getTableName())))
-        .where(ID_FIELD.eq(UUID.fromString(id))))
+    return queryExecutor.execute(Sql.of("SELECT " + ID + ", " + CONTENT + " FROM " + recordType.getTableName()
+        + " WHERE " + ID + " = ?", UUID.fromString(id)))
       .map(ParsedRecordDaoUtil::toSingleOptionalParsedRecord);
   }
 
   /**
-   * Saves {@link ParsedRecord} to the db table defined by {@link RecordType} using {@link QueryExecutor}
+   * Saves {@link ParsedRecord} to the db table of its record type using {@link QueryExecutor}
    *
    * @param queryExecutor query executor
    * @param parsedRecord  parsed record
@@ -78,22 +62,14 @@ public final class ParsedRecordDaoUtil {
    * @return future with updated ParsedRecord
    */
   public static Future<ParsedRecord> save(QueryExecutor queryExecutor, ParsedRecord parsedRecord, RecordType recordType) {
-    UUID id = UUID.fromString(parsedRecord.getId());
     JsonObject content = normalize(parsedRecord.getContent());
-    return queryExecutor.execute(dsl -> dsl.insertInto(table(name(recordType.getTableName())))
-        .set(ID_FIELD, id)
-        .set(CONTENT_FIELD, content)
-        .onConflict(ID_FIELD)
-        .doUpdate()
-        .set(CONTENT_FIELD, content)
-        .returning())
+    return queryExecutor.execute(toUpsert(recordType, UUID.fromString(parsedRecord.getId()), content))
       .map(res -> parsedRecord
         .withContent(content.getMap()));
   }
 
   /**
-   * Updates {@link ParsedRecord} to the db table defined by {@link RecordType} using
-   * {@link QueryExecutor}
+   * Updates {@link ParsedRecord} in the db table of its record type using {@link QueryExecutor}
    *
    * @param queryExecutor query executor
    * @param parsedRecord  parsed record to update
@@ -104,7 +80,7 @@ public final class ParsedRecordDaoUtil {
                                             ParsedRecord parsedRecord, RecordType recordType) {
     UUID id = UUID.fromString(parsedRecord.getId());
     JsonObject content = normalize(parsedRecord.getContent());
-    return queryExecutor.execute(dsl -> updateQuery(dsl, recordType, id, content))
+    return queryExecutor.execute(toUpdate(recordType, id, content))
       .map(rowSet -> {
         if (rowSet.rowCount() > 0) {
           return parsedRecord.withContent(content.getMap());
@@ -115,39 +91,39 @@ public final class ParsedRecordDaoUtil {
   }
 
   /**
-   * Builds the query that updates the content of the parsed record, the content is bound as {@link JsonObject}
-   * so that it can be executed by the reactive client.
+   * Statement that updates the content of a parsed record in the table of the record type.
+   * The SQL is the same for every parsed record of the type, so a list of them can be sent as one batch.
    *
-   * @param dsl        DSL context to build the query with
-   * @param recordType record type that defines the table of the parsed record
-   * @param id         id of the parsed record
-   * @param content    new content
-   * @return update query
+   * @param recordType record type, which selects the table
+   * @param id         parsed record id
+   * @param content    normalized parsed record content
+   * @return update statement
    */
-  public static Query updateQuery(DSLContext dsl, RecordType recordType, UUID id, JsonObject content) {
-    return dsl.update(table(name(recordType.getTableName())))
-      .set(CONTENT_FIELD, content)
-      .where(ID_FIELD.eq(id));
+  public static Sql toUpdate(RecordType recordType, UUID id, JsonObject content) {
+    return ColumnValues.withNulls()
+      .set(CONTENT, content)
+      .toUpdate(recordType.getTableName(), SqlCondition.of(ID + " = ?", id));
   }
 
   /**
-   * Builds the query that inserts the parsed record, or updates its content if it exists. The query has
-   * the same shape for every record of the same type, so it can be executed as a batch.
+   * Statement that inserts a parsed record into the table of the record type, or updates its content when
+   * a parsed record with its id exists. The SQL is the same for every parsed record of the type,
+   * so a list of them can be sent as one batch.
    *
-   * @param dsl            DSL context to build the query with
-   * @param recordType     record type that defines the table of the parsed record
-   * @param dbParsedRecord database record made by {@link RecordType#toDatabaseRecord2(ParsedRecord)}
-   * @return upsert query
+   * @param recordType   record type, which selects the table
+   * @param parsedRecord parsed record
+   * @return upsert statement
    */
-  public static Query upsertQuery(DSLContext dsl, RecordType recordType, org.jooq.Record dbParsedRecord) {
-    UUID id = dbParsedRecord.get(ID_FIELD);
-    JsonObject content = new JsonObject(dbParsedRecord.get(CONTENT, JSONB.class).data());
-    return dsl.insertInto(table(name(recordType.getTableName())))
-      .set(ID_FIELD, id)
-      .set(CONTENT_FIELD, content)
-      .onConflict(ID_FIELD)
-      .doUpdate()
-      .set(CONTENT_FIELD, DSL.excluded(CONTENT_FIELD));
+  public static Sql toUpsert(RecordType recordType, ParsedRecord parsedRecord) {
+    UUID id = StringUtils.isNotEmpty(parsedRecord.getId()) ? UUID.fromString(parsedRecord.getId()) : null;
+    return toUpsert(recordType, id, normalize(parsedRecord.getContent()));
+  }
+
+  private static Sql toUpsert(RecordType recordType, UUID id, JsonObject content) {
+    return ColumnValues.withNulls()
+      .set(ID, id)
+      .set(CONTENT, content)
+      .toUpsert(recordType.getTableName(), ID);
   }
 
   /**
@@ -241,38 +217,6 @@ public final class ParsedRecordDaoUtil {
   }
 
   /**
-   * Convert {@link ParsedRecord} to database record {@link MarcRecordsLbRecord}
-   *
-   * @param parsedRecord parsed record
-   * @return MarcRecordsLbRecord
-   */
-  public static MarcRecordsLbRecord toDatabaseMarcRecord(ParsedRecord parsedRecord) {
-    MarcRecordsLbRecord dbRecord = new MarcRecordsLbRecord();
-    if (StringUtils.isNotEmpty(parsedRecord.getId())) {
-      dbRecord.setId(UUID.fromString(parsedRecord.getId()));
-    }
-    JsonObject jsonContent = normalize(parsedRecord.getContent());
-    dbRecord.setContent(JSONB.valueOf(jsonContent.encode()));
-    return dbRecord;
-  }
-
-  /**
-   * Convert {@link ParsedRecord} to database record {@link EdifactRecordsLbRecord}
-   *
-   * @param parsedRecord parsed record
-   * @return EdifactRecordsLbRecord
-   */
-  public static EdifactRecordsLbRecord toDatabaseEdifactRecord(ParsedRecord parsedRecord) {
-    EdifactRecordsLbRecord dbRecord = new EdifactRecordsLbRecord();
-    if (StringUtils.isNotEmpty(parsedRecord.getId())) {
-      dbRecord.setId(UUID.fromString(parsedRecord.getId()));
-    }
-    JsonObject jsonContent = normalize(parsedRecord.getContent());
-    dbRecord.setContent(JSONB.valueOf(jsonContent.encode()));
-    return dbRecord;
-  }
-
-  /**
    * Convinience method to get {@link RecordType} from {@link Record}
    *
    * @param r record
@@ -300,9 +244,5 @@ public final class ParsedRecordDaoUtil {
       parsedRecord.withContent(normalize(content).getMap());
     }
     return parsedRecord;
-  }
-
-  private static JSONB convertJsonObjectToJSONB(JsonObject json) {
-    return JSONB.jsonb(json.encode());
   }
 }

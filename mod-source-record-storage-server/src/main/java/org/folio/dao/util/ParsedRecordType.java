@@ -1,6 +1,5 @@
 package org.folio.dao.util;
 
-import org.folio.rest.jaxrs.model.ParsedRecord;
 import org.folio.rest.jaxrs.model.Record;
 import org.jooq.Condition;
 
@@ -14,7 +13,5 @@ public interface ParsedRecordType {
   Condition getRecordImplicitCondition();
 
   Condition getSourceRecordImplicitCondition();
-
-  org.jooq.Record toDatabaseRecord2(ParsedRecord parsedRecord);
 
 }

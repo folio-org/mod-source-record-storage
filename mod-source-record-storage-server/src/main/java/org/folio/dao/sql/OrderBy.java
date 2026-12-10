@@ -3,6 +3,7 @@ package org.folio.dao.sql;
 import static com.google.common.base.CaseFormat.LOWER_CAMEL;
 import static com.google.common.base.CaseFormat.LOWER_UNDERSCORE;
 import static java.lang.String.format;
+import static org.folio.dao.sql.ColumnValues.quote;
 
 import java.util.Arrays;
 import java.util.List;
@@ -84,9 +85,5 @@ public final class OrderBy {
       throw new BadRequestException(format("Invalid order by %s", String.join(COMMA, Arrays.asList(order))));
     }
     return DEFAULT_DIRECTION.equals(direction) ? quote(column) : quote(column) + " " + direction;
-  }
-
-  private static String quote(String identifier) {
-    return '"' + identifier + '"';
   }
 }

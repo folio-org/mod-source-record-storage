@@ -146,16 +146,16 @@ public class RecordDaoImplTest extends AbstractLBServiceTest {
     var recordCollection = new RecordCollection().withRecords(List.of(marcRecord)).withTotalRecords(1);
 
     // act
-    vertx.runOnContext(v -> dao.updateParsedRecords(recordCollection, okapiHeaders)
+    var result = dao.updateParsedRecords(recordCollection, okapiHeaders);
 
-      // assert
-      .onComplete(testContext.succeeding(response -> testContext.verify(() -> {
-        assertThat(conflicted).isTrue();
-        assertThat(response.getParsedRecords()).hasSize(1);
-        assertThat(response.getTotalRecords()).isEqualTo(1);
-        verify(recordDomainEventPublisher, times(1)).publishRecordUpdated(any(), any(), any());
-        testContext.completeNow();
-      }))));
+    // assert
+    result.onComplete(testContext.succeeding(response -> testContext.verify(() -> {
+      assertThat(conflicted).isTrue();
+      assertThat(response.getParsedRecords()).hasSize(1);
+      assertThat(response.getTotalRecords()).isEqualTo(1);
+      verify(recordDomainEventPublisher, times(1)).publishRecordUpdated(any(), any(), any());
+      testContext.completeNow();
+    })));
   }
 
 

@@ -652,11 +652,6 @@ public class RecordDaoImpl implements RecordDao {
     var firstRecord = recordCollection.getRecords().getFirst();
     var snapshotId = firstRecord.getSnapshotId();
     var recordType = RecordType.valueOf(firstRecord.getRecordType().name());
-    Context context = Vertx.currentContext();
-
-    if(context == null) {
-      return Future.failedFuture("saveRecords must be executed by a Vertx thread");
-    }
 
     return saveRecords(recordCollection, snapshotId, recordType, tenantId)
       .map(recordsBatchResponse -> {
@@ -679,10 +674,6 @@ public class RecordDaoImpl implements RecordDao {
       .and(RecordDaoUtil.filterRecordByDeleted(false));
 
     var tenantId = okapiHeaders.get(XOkapiHeaders.TENANT);
-    Context context = Vertx.currentContext();
-    if(context == null) {
-      return Future.failedFuture("saveRecordsByExternalIds:: operation must be executed by a Vertx thread");
-    }
 
     // Store pre-modification snapshots keyed by matchedId so we can pair them with new records
     // for UPDATE event publication after the transaction commits.
@@ -711,7 +702,7 @@ public class RecordDaoImpl implements RecordDao {
 
             var existingRecordsCollection = new RecordCollection().withRecords(records).withTotalRecords(records.size());
             // the modifier may block, so it must not run on the event loop
-            return context.owner().executeBlocking(() -> recordsModifier.apply(existingRecordsCollection), false)
+            return onWorker(() -> recordsModifier.apply(existingRecordsCollection))
               .compose(modifiedRecords -> saveModifiedRecords(txQE, records, modifiedRecords, condition,
                 externalIds.size(), recordType));
           });
@@ -931,8 +922,8 @@ public class RecordDaoImpl implements RecordDao {
   }
 
   /**
-   * Runs the preparation of a batch, which parses every record, on a worker thread, so that a large batch
-   * does not hold the event loop. Runs it on the calling thread when there is no Vert.x context.
+   * Runs a task that may block, such as the parsing of every record of a batch, on a worker thread, so that
+   * it does not hold the event loop. Runs it on the calling thread when there is no Vert.x context.
    */
   private static <T> Future<T> onWorker(Callable<T> task) {
     Context context = Vertx.currentContext();
@@ -1164,8 +1155,6 @@ public class RecordDaoImpl implements RecordDao {
   public Future<ParsedRecordsBatchResponse> updateParsedRecords(RecordCollection recordCollection, Map<String, String> okapiHeaders) {
     var tenantId = okapiHeaders.get(XOkapiHeaders.TENANT);
     logRecordCollection("updateParsedRecords:: Updating", recordCollection, tenantId);
-    Context context = Vertx.currentContext();
-    if (context == null) return Future.failedFuture("updateParsedRecords must be called by a vertx thread");
 
     List<Record> recordsUpdated = new ArrayList<>();
     validateRecords(recordCollection.getRecords());

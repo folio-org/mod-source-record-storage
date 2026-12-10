@@ -1241,10 +1241,8 @@ public class RecordDaoImpl implements RecordDao {
         parsedRecordUpdates.add(ParsedRecordDaoUtil.toUpdate(recordType, parsedRecordId, content));
         parsedRecords.add(aRecord);
       } catch (Exception e) {
+        // an invalid parsed record is not updated, it is reported as an error
         validationErrors.add(format(INVALID_PARSED_RECORD_MESSAGE_TEMPLATE, aRecord.getId(), e.getMessage()));
-        // if invalid parsed record, set id to null to filter out
-        aRecord.getParsedRecord()
-          .setId(null);
       }
     }
     return new PreparedParsedRecordsUpdate(updatedRecords, recordUpdates, parsedRecords, parsedRecordUpdates,

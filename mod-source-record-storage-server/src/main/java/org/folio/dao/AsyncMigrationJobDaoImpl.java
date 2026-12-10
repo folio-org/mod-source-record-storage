@@ -1,5 +1,7 @@
 package org.folio.dao;
 
+import static org.folio.dao.sql.SqlValues.toOffsetDateTime;
+import static org.folio.dao.sql.SqlValues.uuidOrNull;
 import io.vertx.core.Future;
 import io.vertx.sqlclient.Row;
 import org.apache.logging.log4j.LogManager;
@@ -13,7 +15,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Repository;
 
 import javax.ws.rs.NotFoundException;
-import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.Optional;
@@ -86,13 +87,11 @@ public class AsyncMigrationJobDaoImpl implements AsyncMigrationJobDao {
    */
   private ColumnValues toColumnValues(AsyncMigrationJob migrationJob) {
     return ColumnValues.skippingNulls()
-      .set(ID, migrationJob.getId() != null ? UUID.fromString(migrationJob.getId()) : null)
+      .set(ID, uuidOrNull(migrationJob.getId()))
       .set(MIGRATIONS, migrationJob.getMigrations().toArray(new String[0]))
       .set(STATUS, migrationJob.getStatus() != null ? migrationJob.getStatus().value() : null, STATUS_TYPE)
-      .set(STARTED_DATE, migrationJob.getStartedDate() != null
-        ? migrationJob.getStartedDate().toInstant().atOffset(ZoneOffset.UTC) : null)
-      .set(COMPLETED_DATE, migrationJob.getCompletedDate() != null
-        ? migrationJob.getCompletedDate().toInstant().atOffset(ZoneOffset.UTC) : null)
+      .set(STARTED_DATE, toOffsetDateTime(migrationJob.getStartedDate()))
+      .set(COMPLETED_DATE, toOffsetDateTime(migrationJob.getCompletedDate()))
       .set(ERROR, migrationJob.getErrorMessage());
   }
 

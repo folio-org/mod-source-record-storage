@@ -1,5 +1,7 @@
 package org.folio.dao;
 
+import static org.folio.dao.sql.SqlValues.toOffsetDateTime;
+import static org.folio.dao.sql.SqlValues.uuidOrNull;
 import static java.lang.String.format;
 import static java.util.Collections.emptyList;
 import static org.folio.dao.util.AdvisoryLockUtil.acquireLock;
@@ -42,7 +44,6 @@ import io.vertx.reactivex.sqlclient.Transaction;
 import io.vertx.sqlclient.Row;
 
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -1166,7 +1167,7 @@ public class RecordDaoImpl implements RecordDao {
     Context context = Vertx.currentContext();
     if (context == null) return Future.failedFuture("updateParsedRecords must be called by a vertx thread");
 
-    var recordsUpdated = new ArrayList<Record>();
+    List<Record> recordsUpdated = new ArrayList<>();
     validateRecords(recordCollection.getRecords());
 
     return getRecordsByIds(recordCollection, tenantId)
@@ -1188,51 +1189,68 @@ public class RecordDaoImpl implements RecordDao {
   }
 
   private Future<ParsedRecordsBatchResponse> updateParsedRecordsInBatch(RecordCollection recordCollection,
-                                                                        String tenantId, ArrayList<Record> recordsUpdated) {
+                                                                        String tenantId, List<Record> recordsUpdated) {
+    // the statements and the validation errors, prepared once for every attempt of the transaction
     List<Record> records = new ArrayList<>();
-    List<String> errorMessages = new ArrayList<>();
-
     List<Sql> recordUpdates = new ArrayList<>();
+    List<Record> parsedRecords = new ArrayList<>();
     List<Sql> parsedRecordUpdates = new ArrayList<>();
-
-    List<Record> processedRecords = recordCollection.getRecords();
+    List<String> validationErrors = new ArrayList<>();
 
     return onWorker(() -> {
-      processedRecords.forEach(aRecord ->
-        formUpdateConditions(aRecord, records, recordUpdates, parsedRecordUpdates, errorMessages));
+      recordCollection.getRecords().forEach(aRecord -> formUpdateConditions(aRecord, records, recordUpdates,
+        parsedRecords, parsedRecordUpdates, validationErrors));
       return null;
-    }).compose(prepared -> getQueryExecutor(tenantId).transaction(txQE -> txQE.executeAll(recordUpdates)
-        .compose(recordUpdateResults -> {
-          // check record update results
-          for (int i = 0; i < recordUpdateResults.length; i++) {
-            if (recordUpdateResults[i] == 0) {
-              errorMessages.add(format("Record with id %s was not updated", records.get(i).getId()));
+    }).compose(prepared -> getQueryExecutor(tenantId).transaction(txQE -> {
+        // collected for each attempt, so that a retried transaction does not report a record twice
+        List<String> errorMessages = new ArrayList<>(validationErrors);
+        List<Record> updated = new ArrayList<>();
+        return txQE.executeAll(recordUpdates)
+          .compose(recordUpdateResults -> {
+            for (int i = 0; i < recordUpdateResults.length; i++) {
+              if (recordUpdateResults[i] == 0) {
+                errorMessages.add(format("Record with id %s was not updated", records.get(i).getId()));
+              }
             }
-          }
-          return txQE.executeAll(parsedRecordUpdates);
-        })
-        .map(parsedRecordUpdateResults -> {
-          // check parsed record update results
-          for (int i = 0; i < parsedRecordUpdateResults.length; i++) {
-            var processedRecord = processedRecords.get(i);
-            if (parsedRecordUpdateResults[i] == 0) {
-              errorMessages.add(format("Parsed Record with id '%s' was not updated",
-                processedRecord.getParsedRecord().getId()));
-            } else {
-              recordsUpdated.add(processedRecord);
+            return txQE.executeAll(parsedRecordUpdates);
+          })
+          .map(parsedRecordUpdateResults -> {
+            for (int i = 0; i < parsedRecordUpdateResults.length; i++) {
+              var parsedRecord = parsedRecords.get(i);
+              if (parsedRecordUpdateResults[i] == 0) {
+                errorMessages.add(format("Parsed Record with id '%s' was not updated",
+                  parsedRecord.getParsedRecord().getId()));
+              } else {
+                updated.add(parsedRecord);
+              }
             }
-          }
-          return new ParsedRecordsBatchResponse()
-            .withErrorMessages(errorMessages)
-            .withParsedRecords(recordsUpdated.stream().map(Record::getParsedRecord).toList())
-            .withTotalRecords(recordsUpdated.size());
-        })))
+            return new ParsedRecordsUpdate(updated, errorMessages);
+          });
+      }))
+      .map(update -> {
+        recordsUpdated.addAll(update.updated());
+        return new ParsedRecordsBatchResponse()
+          .withErrorMessages(update.errorMessages())
+          .withParsedRecords(update.updated().stream().map(Record::getParsedRecord).toList())
+          .withTotalRecords(update.updated().size());
+      })
       .onSuccess(v -> LOG.debug("updateParsedRecords:: Parsed records update was successful"))
       .onFailure(e -> LOG.warn("updateParsedRecords:: Error during update of parsed records", e));
   }
 
+  /**
+   * The records whose parsed records were updated, and the errors of the update.
+   */
+  private record ParsedRecordsUpdate(List<Record> updated, List<String> errorMessages) {
+  }
+
+  /**
+   * Adds the update of the record, when it has values to update, and of its parsed record, when it is valid.
+   * {@code records} and {@code parsedRecords} are the records of the updates, in the same order.
+   */
   private static void formUpdateConditions(Record aRecord, List<Record> records,
                                            List<Sql> recordUpdates,
+                                           List<Record> parsedRecords,
                                            List<Sql> parsedRecordUpdates,
                                            List<String> errorMessages) {
     // only the external record properties that are set are updated
@@ -1246,7 +1264,7 @@ public class RecordDaoImpl implements RecordDao {
       String externalId = getExternalId(externalIdsHolder, recordType);
       String externalHrid = getExternalHrid(externalIdsHolder, recordType);
       recordValues
-        .set(RecordsTable.EXTERNAL_ID, StringUtils.isNotEmpty(externalId) ? UUID.fromString(externalId) : null)
+        .set(RecordsTable.EXTERNAL_ID, uuidOrNull(externalId))
         .set(RecordsTable.EXTERNAL_HRID, StringUtils.isNotEmpty(externalHrid) ? externalHrid : null);
     }
 
@@ -1256,14 +1274,10 @@ public class RecordDaoImpl implements RecordDao {
 
     if (Objects.nonNull(metadata)) {
       recordValues
-        .set(RecordsTable.CREATED_BY_USER_ID, StringUtils.isNotEmpty(metadata.getCreatedByUserId())
-          ? UUID.fromString(metadata.getCreatedByUserId()) : null)
-        .set(RecordsTable.CREATED_DATE, Objects.nonNull(metadata.getCreatedDate())
-          ? metadata.getCreatedDate().toInstant().atOffset(ZoneOffset.UTC) : null)
-        .set(RecordsTable.UPDATED_BY_USER_ID, StringUtils.isNotEmpty(metadata.getUpdatedByUserId())
-          ? UUID.fromString(metadata.getUpdatedByUserId()) : null)
-        .set(RecordsTable.UPDATED_DATE, Objects.nonNull(metadata.getUpdatedDate())
-          ? metadata.getUpdatedDate().toInstant().atOffset(ZoneOffset.UTC) : null);
+        .set(RecordsTable.CREATED_BY_USER_ID, uuidOrNull(metadata.getCreatedByUserId()))
+        .set(RecordsTable.CREATED_DATE, toOffsetDateTime(metadata.getCreatedDate()))
+        .set(RecordsTable.UPDATED_BY_USER_ID, uuidOrNull(metadata.getUpdatedByUserId()))
+        .set(RecordsTable.UPDATED_DATE, toOffsetDateTime(metadata.getUpdatedDate()));
     }
 
     // only attempt update if has id and external values to update
@@ -1278,6 +1292,7 @@ public class RecordDaoImpl implements RecordDao {
       String content = validateParsedRecord(recordType, aRecord);
       UUID parsedRecordId = UUID.fromString(aRecord.getParsedRecord().getId());
       parsedRecordUpdates.add(ParsedRecordDaoUtil.toUpdate(recordType, parsedRecordId, content));
+      parsedRecords.add(aRecord);
 
     } catch (Exception e) {
       errorMessages.add(format(INVALID_PARSED_RECORD_MESSAGE_TEMPLATE, aRecord.getId(), e.getMessage()));
@@ -1727,7 +1742,15 @@ public class RecordDaoImpl implements RecordDao {
   }
 
   private Future<RecordCollection> getRecordsByIds(RecordCollection recordCollection, String tenantId) {
-    List<String> ids = recordCollection.getRecords().stream().map(Record::getId).toList();
+    // a record may come without an id, its parsed record is updated by the parsed record id
+    List<String> ids = recordCollection.getRecords().stream()
+      .map(Record::getId)
+      .filter(StringUtils::isNotEmpty)
+      .toList();
+    if (ids.isEmpty()) {
+      // an empty list of ids does not filter, it would read any records
+      return Future.succeededFuture(new RecordCollection().withRecords(new ArrayList<>()).withTotalRecords(0));
+    }
     RecordFilter filter = RecordFilter.all().withIds(ids);
     var recordType = ParsedRecordDaoUtil.toRecordType(recordCollection.getRecords().getFirst());
     return getRecords(filter, recordType, RecordSort.unsorted(), 0, recordCollection.getTotalRecords(), tenantId);

@@ -1,5 +1,7 @@
 package org.folio.dao.util;
 
+import static org.folio.dao.sql.SqlValues.toOffsetDateTime;
+import static org.folio.dao.sql.SqlValues.uuidOrNull;
 import static com.google.common.base.CaseFormat.LOWER_CAMEL;
 import static com.google.common.base.CaseFormat.LOWER_UNDERSCORE;
 import static java.lang.String.format;
@@ -24,8 +26,6 @@ import static org.folio.dao.table.RecordsTable.UPDATED_BY_USER_ID;
 import static org.folio.dao.table.RecordsTable.UPDATED_DATE;
 import static org.folio.dao.table.RecordsTable.qualified;
 
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
@@ -410,15 +410,15 @@ public final class RecordDaoUtil {
     var externalId = getExternalId(record.getExternalIdsHolder(), recordType);
     var externalHrid = getExternalHrid(record.getExternalIdsHolder(), recordType);
     return ColumnValues.withNulls()
-      .setIf(allColumns || StringUtils.isNotEmpty(record.getId()), ID, toUUIDOrNull(record.getId()))
+      .setIf(allColumns || StringUtils.isNotEmpty(record.getId()), ID, uuidOrNull(record.getId()))
       .setIf(allColumns || StringUtils.isNotEmpty(record.getSnapshotId()), SNAPSHOT_ID,
-        toUUIDOrNull(record.getSnapshotId()))
+        uuidOrNull(record.getSnapshotId()))
       .setIf(allColumns || StringUtils.isNotEmpty(record.getMatchedId()), MATCHED_ID,
-        toUUIDOrNull(record.getMatchedId()))
+        uuidOrNull(record.getMatchedId()))
       .set(GENERATION, generation)
       .setIf(allColumns || Objects.nonNull(recordType), RECORD_TYPE,
         Objects.nonNull(recordType) ? recordType.value() : null, RECORD_TYPE_TYPE)
-      .setIf(allColumns || StringUtils.isNotEmpty(externalId), EXTERNAL_ID, toUUIDOrNull(externalId))
+      .setIf(allColumns || StringUtils.isNotEmpty(externalId), EXTERNAL_ID, uuidOrNull(externalId))
       .setIf(allColumns || Objects.nonNull(record.getState()), STATE,
         Objects.nonNull(record.getState()) ? record.getState().value() : null, STATE_TYPE)
       .set(LEADER_RECORD_STATUS, record.getLeaderRecordStatus())
@@ -426,11 +426,11 @@ public final class RecordDaoUtil {
       .setIf(allColumns || Objects.nonNull(additionalInfo), SUPPRESS_DISCOVERY,
         Objects.nonNull(additionalInfo) ? additionalInfo.getSuppressDiscovery() : null)
       .setIf(allColumns || StringUtils.isNotEmpty(metadata.getCreatedByUserId()), CREATED_BY_USER_ID,
-        toUUIDOrNull(metadata.getCreatedByUserId()))
+        uuidOrNull(metadata.getCreatedByUserId()))
       .setIf(allColumns || Objects.nonNull(metadata.getCreatedDate()), CREATED_DATE,
         toOffsetDateTime(metadata.getCreatedDate()))
       .setIf(allColumns || StringUtils.isNotEmpty(metadata.getUpdatedByUserId()), UPDATED_BY_USER_ID,
-        toUUIDOrNull(metadata.getUpdatedByUserId()))
+        uuidOrNull(metadata.getUpdatedByUserId()))
       .setIf(allColumns || Objects.nonNull(metadata.getUpdatedDate()), UPDATED_DATE,
         toOffsetDateTime(metadata.getUpdatedDate()))
       .setIf(allColumns || StringUtils.isNotEmpty(externalHrid), EXTERNAL_HRID,
@@ -683,13 +683,6 @@ public final class RecordDaoUtil {
     return uuids.stream().map(RecordDaoUtil::toUUID).toArray(UUID[]::new);
   }
 
-  private static UUID toUUIDOrNull(String uuid) {
-    return StringUtils.isNotEmpty(uuid) ? UUID.fromString(uuid) : null;
-  }
-
-  private static OffsetDateTime toOffsetDateTime(Date date) {
-    return Objects.nonNull(date) ? date.toInstant().atOffset(ZoneOffset.UTC) : null;
-  }
 
   private static Record.RecordType toRecordType(String type) {
     try {

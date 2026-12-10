@@ -964,6 +964,34 @@ public class SourceStorageBatchApiTest extends AbstractRestVerticleTest {
       .body("parsedRecords*.formattedContent", everyItem(nullValue()));
   }
 
+  @DisplayName("should update parsed records when a record has no id")
+  @Test
+  void shouldUpdateParsedRecords_whenRecordHasNoId() {
+    // arrange
+    RecordCollection recordCollection = marcBibRecordsWithStaleFormattedContent();
+    RestAssured.given()
+      .spec(spec)
+      .body(recordCollection)
+      .when()
+      .post(SOURCE_STORAGE_BATCH_RECORDS_PATH)
+      .then()
+      .statusCode(HttpStatus.SC_CREATED);
+    recordCollection.getRecords().getFirst().setId(null);
+
+    // act
+    var response = RestAssured.given()
+      .spec(spec)
+      .body(recordCollection)
+      .when()
+      .put(SOURCE_STORAGE_BATCH_PARSED_RECORDS_PATH);
+
+    // assert
+    response.then()
+      .statusCode(HttpStatus.SC_OK)
+      .body("errorMessages.size()", is(0))
+      .body("parsedRecords.size()", is(recordCollection.getRecords().size()));
+  }
+
   private static RecordCollection marcBibRecordsWithStaleFormattedContent() {
     List<Record> records = TestMocks.getRecords().stream()
       .filter(sourceRecord -> sourceRecord.getRecordType().equals(RecordType.MARC_BIB))

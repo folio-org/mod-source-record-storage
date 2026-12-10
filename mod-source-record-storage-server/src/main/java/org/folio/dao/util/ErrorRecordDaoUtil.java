@@ -1,5 +1,6 @@
 package org.folio.dao.util;
 
+import static org.folio.dao.sql.SqlValues.uuidOrNull;
 import static org.folio.dao.table.ErrorRecordsTable.CONTENT;
 import static org.folio.dao.table.ErrorRecordsTable.DESCRIPTION;
 import static org.folio.dao.table.ErrorRecordsTable.ID;
@@ -12,7 +13,6 @@ import io.vertx.sqlclient.RowSet;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import org.apache.commons.lang3.StringUtils;
 import org.folio.dao.sql.ColumnValues;
 import org.folio.dao.sql.Sql;
 import org.folio.dao.util.executor.QueryExecutor;
@@ -68,7 +68,7 @@ public final class ErrorRecordDaoUtil {
    */
   private static ColumnValues toColumnValues(ErrorRecord errorRecord, boolean withNullContent) {
     ColumnValues values = ColumnValues.withNulls()
-      .set(ID, StringUtils.isNotEmpty(errorRecord.getId()) ? UUID.fromString(errorRecord.getId()) : null);
+      .set(ID, uuidOrNull(errorRecord.getId()));
     String content = toContent(errorRecord.getContent());
     if (withNullContent || content != null) {
       values.set(CONTENT, content);

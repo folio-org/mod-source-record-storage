@@ -1,5 +1,6 @@
 package org.folio.dao.util;
 
+import static org.folio.dao.sql.SqlValues.uuidOrNull;
 import static java.lang.String.format;
 
 import java.util.Objects;
@@ -9,7 +10,6 @@ import java.util.UUID;
 import javax.ws.rs.NotFoundException;
 
 import io.vertx.sqlclient.RowSet;
-import org.apache.commons.lang3.StringUtils;
 import org.folio.dao.sql.ColumnValues;
 import org.folio.dao.sql.Sql;
 import org.folio.dao.sql.SqlCondition;
@@ -122,7 +122,7 @@ public final class ParsedRecordDaoUtil {
    * @return upsert statement
    */
   public static Sql toUpsert(RecordType recordType, ParsedRecord parsedRecord, String content) {
-    UUID id = StringUtils.isNotEmpty(parsedRecord.getId()) ? UUID.fromString(parsedRecord.getId()) : null;
+    UUID id = uuidOrNull(parsedRecord.getId());
     return toUpsert(recordType, id, content);
   }
 

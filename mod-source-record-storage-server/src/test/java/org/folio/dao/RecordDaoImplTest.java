@@ -1,5 +1,9 @@
 package org.folio.dao;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 import static org.folio.dao.RecordDaoImpl.INDEXERS_DELETION_LOCK_NAMESPACE_ID;
 import static org.folio.rest.jaxrs.model.Record.State.ACTUAL;
 import static org.folio.rest.jaxrs.model.Record.State.DELETED;
@@ -16,6 +20,15 @@ import static org.mockito.Mockito.verify;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.vertx.core.Future;
+import org.mockito.AdditionalAnswers;
+import org.junit.jupiter.api.DisplayName;
+import org.folio.rest.jaxrs.model.RecordCollection;
+import org.folio.dao.util.executor.PgPoolQueryExecutor;
+import java.util.function.Function;
+import java.util.concurrent.atomic.AtomicBoolean;
+import io.vertx.sqlclient.SqlConnection;
+import io.vertx.sqlclient.Pool;
+import io.vertx.pgclient.PgException;
 import io.vertx.junit5.VertxTestContext;
 import java.io.IOException;
 import java.util.Date;
@@ -113,6 +126,38 @@ public class RecordDaoImplTest extends AbstractLBServiceTest {
     SnapshotDaoUtil.deleteAll(postgresClientFactory.getQueryExecutor(TENANT_ID))
       .onComplete(testContext.succeedingThenComplete());
   }
+  @DisplayName("should report each updated parsed record once when the update transaction is retried")
+  @Test
+  void shouldReportEachUpdatedParsedRecordOnce_whenUpdateTransactionIsRetried(VertxTestContext testContext) {
+    // arrange
+    var realPool = postgresClientFactory.getCachedPool(TENANT_ID).getDelegate();
+    var conflictOncePool = mock(Pool.class, AdditionalAnswers.delegatesTo(realPool));
+    var conflicted = new AtomicBoolean();
+    doAnswer(invocation -> {
+      Function<SqlConnection, Future<Object>> transaction = invocation.getArgument(0);
+      Future<Object> attempt = realPool.withTransaction(transaction);
+      // the first attempt updates the records, then fails as a serialization failure, which is retried
+      return conflicted.getAndSet(true) ? attempt : attempt.compose(result -> Future.failedFuture(
+        new PgException("could not serialize access", "ERROR", "40001", null)));
+    }).when(conflictOncePool).withTransaction(any());
+    var factory = mock(PostgresClientFactory.class);
+    doReturn(new PgPoolQueryExecutor(conflictOncePool, 1, 1)).when(factory).getQueryExecutor(TENANT_ID);
+    var dao = new RecordDaoImpl(factory, recordDomainEventPublisher);
+    var recordCollection = new RecordCollection().withRecords(List.of(marcRecord)).withTotalRecords(1);
+
+    // act
+    vertx.runOnContext(v -> dao.updateParsedRecords(recordCollection, okapiHeaders)
+
+      // assert
+      .onComplete(testContext.succeeding(response -> testContext.verify(() -> {
+        assertThat(conflicted).isTrue();
+        assertThat(response.getParsedRecords()).hasSize(1);
+        assertThat(response.getTotalRecords()).isEqualTo(1);
+        verify(recordDomainEventPublisher, times(1)).publishRecordUpdated(any(), any(), any());
+        testContext.completeNow();
+      }))));
+  }
+
 
   @Test
   void shouldReturnMultipleRecordsOnGetMatchedRecordsIfMatchedRecordIdsNotSpecified(VertxTestContext testContext) {

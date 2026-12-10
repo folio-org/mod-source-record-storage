@@ -1,5 +1,6 @@
 package org.folio.dao.util;
 
+import static org.folio.dao.sql.SqlValues.uuidOrNull;
 import static org.folio.dao.table.RawRecordsTable.CONTENT;
 import static org.folio.dao.table.RawRecordsTable.ID;
 import static org.folio.dao.table.RawRecordsTable.TABLE;
@@ -10,7 +11,6 @@ import io.vertx.sqlclient.RowSet;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import org.apache.commons.lang3.StringUtils;
 import org.folio.dao.sql.ColumnValues;
 import org.folio.dao.sql.Sql;
 import org.folio.dao.util.executor.QueryExecutor;
@@ -58,7 +58,7 @@ public final class RawRecordDaoUtil {
    */
   public static Sql toUpsert(RawRecord rawRecord) {
     return ColumnValues.withNulls()
-      .set(ID, StringUtils.isNotEmpty(rawRecord.getId()) ? UUID.fromString(rawRecord.getId()) : null)
+      .set(ID, uuidOrNull(rawRecord.getId()))
       .set(CONTENT, rawRecord.getContent())
       .toUpsert(TABLE, ID);
   }

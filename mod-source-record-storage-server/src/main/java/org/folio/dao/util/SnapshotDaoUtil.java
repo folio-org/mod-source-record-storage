@@ -1,5 +1,7 @@
 package org.folio.dao.util;
 
+import static org.folio.dao.sql.SqlValues.toOffsetDateTime;
+import static org.folio.dao.sql.SqlValues.uuidOrNull;
 import static java.lang.String.format;
 import static java.util.stream.Collectors.joining;
 import static org.folio.dao.table.SnapshotsTable.COLUMNS;
@@ -17,8 +19,6 @@ import io.vertx.core.Future;
 import io.vertx.sqlclient.Row;
 import io.vertx.sqlclient.RowSet;
 import io.vertx.sqlclient.SqlResult;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
@@ -228,22 +228,15 @@ public final class SnapshotDaoUtil {
   private static ColumnValues toColumnValues(Snapshot snapshot, boolean allColumns) {
     Metadata metadata = Objects.requireNonNullElseGet(snapshot.getMetadata(), Metadata::new);
     return ColumnValues.of(!allColumns)
-      .set(ID, toUuid(snapshot.getJobExecutionId()))
+      .set(ID, uuidOrNull(snapshot.getJobExecutionId()))
       .set(STATUS, Objects.nonNull(snapshot.getStatus()) ? snapshot.getStatus().value() : null, STATUS_TYPE)
       .set(PROCESSING_STARTED_DATE, toOffsetDateTime(snapshot.getProcessingStartedDate()))
-      .set(CREATED_BY_USER_ID, toUuid(metadata.getCreatedByUserId()))
+      .set(CREATED_BY_USER_ID, uuidOrNull(metadata.getCreatedByUserId()))
       .set(CREATED_DATE, toOffsetDateTime(metadata.getCreatedDate()))
-      .set(UPDATED_BY_USER_ID, toUuid(metadata.getUpdatedByUserId()))
+      .set(UPDATED_BY_USER_ID, uuidOrNull(metadata.getUpdatedByUserId()))
       .set(UPDATED_DATE, toOffsetDateTime(metadata.getUpdatedDate()));
   }
 
-  private static UUID toUuid(String value) {
-    return StringUtils.isNotEmpty(value) ? UUID.fromString(value) : null;
-  }
-
-  private static OffsetDateTime toOffsetDateTime(Date date) {
-    return date != null ? date.toInstant().atOffset(ZoneOffset.UTC) : null;
-  }
 
   private static Snapshot toSingleSnapshot(RowSet<Row> rows) {
     return toSnapshot(rows.iterator().next());

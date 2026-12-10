@@ -22,7 +22,6 @@ import org.folio.rest.jaxrs.model.RecordsIdentifiersCollection;
 import org.folio.rest.jaxrs.model.SourceRecord;
 import org.folio.rest.jaxrs.model.SourceRecordCollection;
 import org.folio.rest.jaxrs.model.StrippedParsedRecordCollection;
-import org.folio.rest.jooq.enums.RecordState;
 import org.folio.services.entities.RecordsModifierOperator;
 
 public interface RecordService {
@@ -171,7 +170,7 @@ public interface RecordService {
    * @param tenantId       tenant id
    * @return future with optional source record
    */
-  Future<Optional<SourceRecord>> getSourceRecordById(String id, IdType idType, RecordState state, String tenantId);
+  Future<Optional<SourceRecord>> getSourceRecordById(String id, IdType idType, Record.State state, String tenantId);
 
   /**
    * Searches for {@link Record} by condition specified in {@link RecordMatchingDto}
@@ -269,7 +268,7 @@ public interface RecordService {
    * @param tenantId  tenant id
    * @return void future
    */
-  Future<Void> updateRecordsState(String matchedId, RecordState state, RecordType recordType, String tenantId);
+  Future<Void> updateRecordsState(String matchedId, Record.State state, RecordType recordType, String tenantId);
 
   Future<Void> deleteRecordById(String id, IdType idType, Map<String, String> okapiHeaders);
 

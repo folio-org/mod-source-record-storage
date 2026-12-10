@@ -74,7 +74,6 @@ import org.folio.rest.jaxrs.model.RecordsIdentifiersCollection;
 import org.folio.rest.jaxrs.model.SourceRecord;
 import org.folio.rest.jaxrs.model.SourceRecordCollection;
 import org.folio.rest.jaxrs.model.StrippedParsedRecordCollection;
-import org.folio.rest.jooq.enums.RecordState;
 import org.folio.services.caches.ConsortiumConfigurationCache;
 import org.folio.services.entities.RecordsModifierOperator;
 import org.folio.services.exceptions.DuplicateRecordException;
@@ -384,7 +383,7 @@ public class RecordServiceImpl implements RecordService {
   }
 
   @Override
-  public Future<Optional<SourceRecord>> getSourceRecordById(String id, IdType idType, RecordState state, String tenantId) {
+  public Future<Optional<SourceRecord>> getSourceRecordById(String id, IdType idType, Record.State state, String tenantId) {
     return recordDao.getSourceRecordByExternalId(id, idType, state, tenantId);
   }
 
@@ -454,7 +453,7 @@ public class RecordServiceImpl implements RecordService {
   }
 
   @Override
-  public Future<Void> updateRecordsState(String matchedId, RecordState state, RecordType recordType, String tenantId) {
+  public Future<Void> updateRecordsState(String matchedId, Record.State state, RecordType recordType, String tenantId) {
     return recordDao.updateRecordsState(matchedId, state, recordType, tenantId);
   }
 
@@ -537,7 +536,7 @@ public class RecordServiceImpl implements RecordService {
   }
 
   private void setMatchedIdFromExistingSourceRecord(QueryExecutor queryExecutor, Record rec, Promise<Record> promise, String externalId, IdType idType) {
-    recordDao.getSourceRecordByExternalId(queryExecutor, externalId, idType, RecordState.ACTUAL)
+    recordDao.getSourceRecordByExternalId(queryExecutor, externalId, idType, Record.State.ACTUAL)
       .onComplete(ar -> {
         if (ar.succeeded()) {
           Optional<SourceRecord> sourceRecord = ar.result();

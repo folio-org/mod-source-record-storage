@@ -1,5 +1,7 @@
 package org.folio.dao.table;
 
+import static org.folio.dao.sql.ColumnValues.quote;
+
 import java.util.List;
 import java.util.Set;
 
@@ -48,5 +50,12 @@ public final class RecordsTable {
   public static final String STATE_TYPE = "record_state";
 
   private RecordsTable() {
+  }
+
+  /**
+   * @return the column qualified with the table name, {@code "records_lb"."column"}, as needed in joins
+   */
+  public static String qualified(String column) {
+    return quote(TABLE) + "." + quote(column);
   }
 }

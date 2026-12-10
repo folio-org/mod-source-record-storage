@@ -24,13 +24,12 @@ import org.folio.rest.jaxrs.model.RecordsIdentifiersCollection;
 import org.folio.rest.jaxrs.model.SourceRecord;
 import org.folio.rest.jaxrs.model.SourceRecordCollection;
 import org.folio.rest.jaxrs.model.StrippedParsedRecordCollection;
-import org.folio.rest.jooq.enums.RecordState;
 import org.folio.services.RecordSearchParameters;
 import org.folio.services.entities.RecordsModifierOperator;
 import org.folio.services.util.TypeConnection;
 import org.folio.services.util.parser.ParseFieldsResult;
 import org.folio.services.util.parser.ParseLeaderResult;
-import org.jooq.Condition;
+import org.folio.dao.sql.SqlCondition;
 
 /**
  * Data access object for {@link Record}
@@ -65,7 +64,7 @@ public interface RecordDao {
   Future<RecordCollection> getRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, boolean returnTotalCount, String tenantId);
 
   /**
-   * Searches for records by {@link Condition} with only {@link ParsedRecord} content
+   * Searches for records by {@link SqlCondition} with only {@link ParsedRecord} content
    *
    * @param externalIds list of ids
    * @param idType      external id type on which source record will be searched
@@ -178,16 +177,16 @@ public interface RecordDao {
    * @param tenantId  tenant id
    * @return future with optional {@link Record}
    */
-  Future<Optional<Record>> getRecordByCondition(Condition condition, String tenantId);
+  Future<Optional<Record>> getRecordByCondition(SqlCondition condition, String tenantId);
 
   /**
-   * Searches for {@link Record} by {@link Condition} using {@link QueryExecutor}
+   * Searches for {@link Record} by {@link SqlCondition} using {@link QueryExecutor}
    *
    * @param queryExecutor query executor
    * @param condition     query where condition
    * @return future with optional {@link Record}
    */
-  Future<Optional<Record>> getRecordByCondition(QueryExecutor queryExecutor, Condition condition);
+  Future<Optional<Record>> getRecordByCondition(QueryExecutor queryExecutor, SqlCondition condition);
 
   /**
    * Saves {@link Record} to the db
@@ -326,22 +325,22 @@ public interface RecordDao {
   Future<SourceRecordCollection> getSourceRecords(List<String> ids, IdType idType, RecordType recordType, Boolean deleted, String tenantId);
 
   /**
-   * Searches for {@link SourceRecord} by {@link Condition}
+   * Searches for {@link SourceRecord} by {@link SqlCondition}
    *
    * @param condition query where condition
    * @param tenantId  tenant id
    * @return return future with optional {@link SourceRecord}
    */
-  Future<Optional<SourceRecord>> getSourceRecordByCondition(Condition condition, String tenantId);
+  Future<Optional<SourceRecord>> getSourceRecordByCondition(SqlCondition condition, String tenantId);
 
   /**
-   * Searches for {@link SourceRecord} by {@link Condition}
+   * Searches for {@link SourceRecord} by {@link SqlCondition}
    *
    * @param queryExecutor  query execution
    * @param condition query where condition
    * @return return future with optional {@link SourceRecord}
    */
-  Future<Optional<SourceRecord>> getSourceRecordByCondition(QueryExecutor queryExecutor, Condition condition);
+  Future<Optional<SourceRecord>> getSourceRecordByCondition(QueryExecutor queryExecutor, SqlCondition condition);
 
   /**
    * Searches for {@link SourceRecord} by external entity which was created from desired record by specific type.
@@ -352,7 +351,7 @@ public interface RecordDao {
    * @param tenantId       tenant id
    * @return return future with optional {@link SourceRecord}
    */
-  Future<Optional<SourceRecord>> getSourceRecordByExternalId(String id, IdType idType, RecordState state, String tenantId);
+  Future<Optional<SourceRecord>> getSourceRecordByExternalId(String id, IdType idType, Record.State state, String tenantId);
 
   /**
    * Searches for {@link SourceRecord} by external entity which was created from desired record by specific type.
@@ -363,7 +362,7 @@ public interface RecordDao {
    * @param state external record state on which source record will be searched
    * @return return future with optional {@link SourceRecord}
    */
-  Future<Optional<SourceRecord>> getSourceRecordByExternalId(QueryExecutor queryExecutor, String id, IdType idType, RecordState state);
+  Future<Optional<SourceRecord>> getSourceRecordByExternalId(QueryExecutor queryExecutor, String id, IdType idType, Record.State state);
 
   /**
    * Deletes in transaction all records associated with specified snapshot and snapshot itself
@@ -463,5 +462,5 @@ public interface RecordDao {
    * @param tenantId  tenant id
    * @return void future
    */
-  Future<Void> updateRecordsState(String matchedId, RecordState recordState, RecordType recordType, String tenantId);
+  Future<Void> updateRecordsState(String matchedId, Record.State recordState, RecordType recordType, String tenantId);
 }

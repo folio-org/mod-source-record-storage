@@ -61,6 +61,20 @@ public final class ColumnValues {
     return this;
   }
 
+  /**
+   * Sets a column only when {@code condition} holds.
+   */
+  public ColumnValues setIf(boolean condition, String column, Object value) {
+    return condition ? set(column, value) : this;
+  }
+
+  /**
+   * Sets a column of a PostgreSQL enum or other type only when {@code condition} holds.
+   */
+  public ColumnValues setIf(boolean condition, String column, Object value, String sqlType) {
+    return condition ? set(column, value, sqlType) : this;
+  }
+
   public boolean isEmpty() {
     return values.isEmpty();
   }
@@ -84,16 +98,22 @@ public final class ColumnValues {
   }
 
   /**
-   * @return {@code INSERT ... ON CONFLICT (key) DO UPDATE SET column = EXCLUDED.column, ...} for every set column
-   *   but the key; when the key is the only one, it is set to itself, so that {@code RETURNING} still returns the row
+   * @return {@code INSERT ... ON CONFLICT (key) DO UPDATE SET column = ?, ...} for every set column but the key,
+   *   with the same values as the insert, like jOOQ's {@code onDuplicateKeyUpdate().set(record)}; when the key is
+   *   the only one, it is set to itself, so that {@code RETURNING} still returns the row.
+   *   Not {@code EXCLUDED.column}: that is the row after the BEFORE INSERT triggers, which set the created date
+   *   of records and snapshots to now, so an update would overwrite the created date
    */
   public Sql toUpsert(String table, String keyColumn) {
-    String updates = values.keySet().stream()
-      .filter(column -> !column.equals(keyColumn) || values.size() == 1)
-      .map(column -> quote(column) + " = EXCLUDED." + quote(column))
-      .collect(joining(", "));
-    return toInsert(table).append(" ON CONFLICT (" + quote(keyColumn) + ") DO UPDATE SET " + updates);
+    List<Sql> assignments = values.entrySet().stream()
+      .filter(entry -> !entry.getKey().equals(keyColumn) || values.size() == 1)
+      .map(entry -> Sql.of(quote(entry.getKey()) + " = ").append(entry.getValue()))
+      .toList();
+    return toInsert(table)
+      .append(" ON CONFLICT (" + quote(keyColumn) + ") DO UPDATE SET ")
+      .append(Sql.join(", ", assignments));
   }
+
 
   /**
    * @return {@code UPDATE table SET column = ?, ... WHERE condition}
@@ -110,9 +130,10 @@ public final class ColumnValues {
   }
 
   /**
-   * Quotes a trusted identifier, so that column names such as {@code order} are not read as keywords.
+   * Quotes an identifier, so that column names such as {@code order} are not read as keywords;
+   * a double quote in it is doubled.
    */
   public static String quote(String identifier) {
-    return '"' + identifier + '"';
+    return '"' + identifier.replace("\"", "\"\"") + '"';
   }
 }

@@ -1,9 +1,9 @@
 package org.folio.dao;
 
-import static org.folio.dao.util.RecordDaoUtil.toRecordOrderFields;
+import static org.folio.dao.util.RecordDaoUtil.toRecordOrderBy;
 
 import java.util.List;
-import org.jooq.OrderField;
+import org.folio.dao.sql.OrderBy;
 
 /**
  * Immutable sort order of the records to search for, used by the services and the REST layer
@@ -11,12 +11,12 @@ import org.jooq.OrderField;
  */
 public final class RecordSort {
 
-  private static final RecordSort UNSORTED = new RecordSort(List.of());
+  private static final RecordSort UNSORTED = new RecordSort(OrderBy.none());
 
-  private final List<OrderField<?>> orderFields;
+  private final OrderBy orderBy;
 
-  private RecordSort(List<OrderField<?>> orderFields) {
-    this.orderFields = orderFields;
+  private RecordSort(OrderBy orderBy) {
+    this.orderBy = orderBy;
   }
 
   /**
@@ -36,11 +36,10 @@ public final class RecordSort {
    * @throws javax.ws.rs.BadRequestException when a property or a direction is unknown
    */
   public static RecordSort parse(List<String> orderBy, boolean forOffset) {
-    return new RecordSort(toRecordOrderFields(orderBy, forOffset));
+    return new RecordSort(toRecordOrderBy(orderBy, forOffset));
   }
 
-  @SuppressWarnings("squid:S1452")
-  List<OrderField<?>> toOrderFields() {
-    return orderFields;
+  OrderBy toOrderBy() {
+    return orderBy;
   }
 }

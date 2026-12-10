@@ -4,7 +4,7 @@ import static java.util.Arrays.asList;
 import static java.util.Collections.emptyList;
 import static java.util.Collections.emptySet;
 import static java.util.Collections.singletonList;
-import static org.folio.rest.jooq.Tables.RECORDS_LB;
+import static org.folio.dao.table.RecordsTable.LEADER_RECORD_STATUS;
 import static org.folio.services.util.parser.SearchExpressionParser.parseFieldsSearchExpression;
 import static org.folio.services.util.parser.SearchExpressionParser.parseLeaderSearchExpression;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -246,7 +246,7 @@ public class SearchExpressionParserUnitTest {
     assertTrue(result.isEnabled());
     assertEquals(singletonList("201701025"), result.getBindingParams());
     assertEquals(new HashSet<>(singletonList("005")), result.getFieldsToJoin());
-    assertEquals("( \"field_no\" = '005' and immutable_to_date(value) = ?)", result.getWhereExpression());
+    assertEquals("( \"field_no\" = '005' and immutable_to_date(value) = ?::text::date)", result.getWhereExpression());
   }
 
   @Test
@@ -259,7 +259,7 @@ public class SearchExpressionParserUnitTest {
     assertTrue(result.isEnabled());
     assertEquals(singletonList("201701025"), result.getBindingParams());
     assertEquals(new HashSet<>(singletonList("005")), result.getFieldsToJoin());
-    assertEquals("( \"field_no\" = '005' and immutable_to_date(value) <> ?)", result.getWhereExpression());
+    assertEquals("( \"field_no\" = '005' and immutable_to_date(value) <> ?::text::date)", result.getWhereExpression());
   }
 
   @Test
@@ -272,7 +272,7 @@ public class SearchExpressionParserUnitTest {
     assertTrue(result.isEnabled());
     assertEquals(singletonList("201701025"), result.getBindingParams());
     assertEquals(new HashSet<>(singletonList("005")), result.getFieldsToJoin());
-    assertEquals("( \"field_no\" = '005' and immutable_to_date(value) >= ?)", result.getWhereExpression());
+    assertEquals("( \"field_no\" = '005' and immutable_to_date(value) >= ?::text::date)", result.getWhereExpression());
   }
 
   @Test
@@ -285,7 +285,7 @@ public class SearchExpressionParserUnitTest {
     assertTrue(result.isEnabled());
     assertEquals(singletonList("201701025"), result.getBindingParams());
     assertEquals(new HashSet<>(singletonList("005")), result.getFieldsToJoin());
-    assertEquals("( \"field_no\" = '005' and immutable_to_date(value) <= ?)", result.getWhereExpression());
+    assertEquals("( \"field_no\" = '005' and immutable_to_date(value) <= ?::text::date)", result.getWhereExpression());
   }
 
   @Test
@@ -298,7 +298,7 @@ public class SearchExpressionParserUnitTest {
     assertTrue(result.isEnabled());
     assertEquals(Arrays.asList("201701025", "20200213"), result.getBindingParams());
     assertEquals(new HashSet<>(singletonList("005")), result.getFieldsToJoin());
-    assertEquals("( \"field_no\" = '005' and immutable_to_date(value) between ? and ?)", result.getWhereExpression());
+    assertEquals("( \"field_no\" = '005' and immutable_to_date(value) between ?::text::date and ?::text::date)", result.getWhereExpression());
   }
 
   @Test
@@ -311,7 +311,7 @@ public class SearchExpressionParserUnitTest {
     assertTrue(result.isEnabled());
     assertEquals(asList("(OCoLC)63611770", "1", "1%", "20141107%", "abc", "20171128", "20200114"), result.getBindingParams());
     assertEquals(new HashSet<>(asList("001", "035", "036", "005")), result.getFieldsToJoin());
-    assertEquals("(( \"field_no\" = '035' and \"subfield_no\" = 'a' and \"value\" = ?) and ( \"field_no\" = '036' and \"ind1\" <> ?)) or (( \"field_no\" = '036' and \"ind1\" like ?) and ( \"field_no\" = '005' and \"value\" like ?)) or (( \"field_no\" = '001' and substring(\"value\", 2, 3) = ?) and ( \"field_no\" = '005' and immutable_to_date(value) between ? and ?))", result.getWhereExpression());
+    assertEquals("(( \"field_no\" = '035' and \"subfield_no\" = 'a' and \"value\" = ?) and ( \"field_no\" = '036' and \"ind1\" <> ?)) or (( \"field_no\" = '036' and \"ind1\" like ?) and ( \"field_no\" = '005' and \"value\" like ?)) or (( \"field_no\" = '001' and substring(\"value\", 2, 3) = ?) and ( \"field_no\" = '005' and immutable_to_date(value) between ?::text::date and ?::text::date))", result.getWhereExpression());
   }
 
   @Test
@@ -368,7 +368,7 @@ public class SearchExpressionParserUnitTest {
   void shouldParseLeaderSearchExpression_for_EqualsOperator() {
     // given
     String leaderSearchExpression = "p_05 = 'a'";
-    String expectedWhereExpression = String.format("%s = ?", RECORDS_LB.LEADER_RECORD_STATUS.getName());
+    String expectedWhereExpression = String.format("%s = ?", LEADER_RECORD_STATUS);
     // when
     ParseLeaderResult result = parseLeaderSearchExpression(leaderSearchExpression);
     // then
@@ -393,7 +393,7 @@ public class SearchExpressionParserUnitTest {
   void shouldParseLeaderSearchExpression_with_boolean_operators() {
     // given
     String fieldsSearchExpression = "(p_05 = 'a' and p_06 = 'b') or (p_07 = '1' and p_08 not= '2')";
-    String expectedWhereExpression = String.format("(%s = ? and p_06 = ?) or (p_07 = ? and p_08 <> ?)", RECORDS_LB.LEADER_RECORD_STATUS.getName());
+    String expectedWhereExpression = String.format("(%s = ? and p_06 = ?) or (p_07 = ? and p_08 <> ?)", LEADER_RECORD_STATUS);
     // when
     ParseLeaderResult result = parseLeaderSearchExpression(fieldsSearchExpression);
     // then

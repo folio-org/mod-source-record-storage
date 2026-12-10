@@ -24,6 +24,10 @@ import static org.folio.services.util.parser.lexeme.Lexicon.BINARY_OPERATOR_TO;
  */
 public class DateRangeBinaryOperand extends BinaryOperandLexeme {
   private static final String DATE_PATTERN = "yyyymmdd";
+  /**
+   * The dates are bound as text: cast to date, they are parsed as the date literals they were inlined as before.
+   */
+  private static final String DATE_PARAM = "?::text::date";
   private final boolean rangeSearch;
   private final String firstDate;
   private String secondDate;
@@ -57,15 +61,15 @@ public class DateRangeBinaryOperand extends BinaryOperandLexeme {
     StringBuilder builder = new StringBuilder("( " + fieldNumberToSearch + " and immutable_to_date(value)");
 
     if (BINARY_OPERATOR_EQUALS.equals(getOperator()) && !this.rangeSearch) {
-      return builder.append(" = ?)").toString();
+      return builder.append(" = " + DATE_PARAM + ")").toString();
     } else if (BINARY_OPERATOR_NOT_EQUALS.equals(getOperator()) && !this.rangeSearch) {
-      return builder.append(" <> ?)").toString();
+      return builder.append(" <> " + DATE_PARAM + ")").toString();
     } else if (BINARY_OPERATOR_FROM.equals(getOperator()) && !this.rangeSearch) {
-      return builder.append(" >= ?)").toString();
+      return builder.append(" >= " + DATE_PARAM + ")").toString();
     } else if (BINARY_OPERATOR_TO.equals(getOperator()) && !this.rangeSearch) {
-      return builder.append(" <= ?)").toString();
+      return builder.append(" <= " + DATE_PARAM + ")").toString();
     } else if (BINARY_OPERATOR_IN.equals(getOperator()) && this.rangeSearch) {
-      return builder.append(" between ? and ?)").toString();
+      return builder.append(" between " + DATE_PARAM + " and " + DATE_PARAM + ")").toString();
     }
     throw new IllegalArgumentException(format("The given expression [%s %s '%s'] is not supported", key, operator.getSearchValue(), value));
   }

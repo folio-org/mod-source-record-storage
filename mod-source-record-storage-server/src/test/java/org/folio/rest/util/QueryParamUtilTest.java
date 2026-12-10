@@ -7,7 +7,7 @@ import javax.ws.rs.BadRequestException;
 
 import org.folio.dao.util.IdType;
 import org.folio.dao.util.RecordType;
-import org.folio.rest.jooq.enums.RecordState;
+import org.folio.rest.jaxrs.model.Record;
 import org.junit.jupiter.api.Test;
 
 public class QueryParamUtilTest {
@@ -76,28 +76,28 @@ public class QueryParamUtilTest {
 
   @Test
   void shouldReturnActualRecordState() {
-    assertEquals(RecordState.ACTUAL, QueryParamUtil.toRecordState("ACTUAL"));
+    assertEquals(Record.State.ACTUAL, QueryParamUtil.toRecordState("ACTUAL"));
   }
 
   @Test
   void shouldReturnOldRecordState() {
-    assertEquals(RecordState.OLD, QueryParamUtil.toRecordState("OLD"));
+    assertEquals(Record.State.OLD, QueryParamUtil.toRecordState("OLD"));
   }
 
   @Test
   void shouldReturnDeletedRecordState() {
-    assertEquals(RecordState.DELETED, QueryParamUtil.toRecordState("DELETED"));
+    assertEquals(Record.State.DELETED, QueryParamUtil.toRecordState("DELETED"));
   }
 
   @Test
   void shouldReturnDraftRecordState() {
-    assertEquals(RecordState.DRAFT, QueryParamUtil.toRecordState("DRAFT"));
+    assertEquals(Record.State.DRAFT, QueryParamUtil.toRecordState("DRAFT"));
   }
 
   @Test
   void shouldReturnDefaultRecordState() {
-    assertEquals(RecordState.ACTUAL, QueryParamUtil.toRecordState(null));
-    assertEquals(RecordState.ACTUAL, QueryParamUtil.toRecordState(""));
+    assertEquals(Record.State.ACTUAL, QueryParamUtil.toRecordState(null));
+    assertEquals(Record.State.ACTUAL, QueryParamUtil.toRecordState(""));
   }
 
   @Test

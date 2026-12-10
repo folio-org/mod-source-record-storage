@@ -48,9 +48,9 @@ class ColumnValuesTest {
     assertThat(insert.params()).containsExactly(1, "ACTUAL");
   }
 
-  @DisplayName("should update every column but the key when an upsert conflicts")
+  @DisplayName("should update every column but the key to the inserted values when an upsert conflicts")
   @Test
-  void shouldUpdateEveryColumnButKey_whenUpsertConflicts() {
+  void shouldUpdateEveryColumnButKeyToInsertedValues_whenUpsertConflicts() {
     // act
     var upsert = ColumnValues.withNulls()
       .set("id", 1)
@@ -59,7 +59,8 @@ class ColumnValuesTest {
 
     // assert
     assertThat(upsert.toPostgres()).isEqualTo(
-      "INSERT INTO t (\"id\", \"order\") VALUES ($1, $2) ON CONFLICT (\"id\") DO UPDATE SET \"order\" = EXCLUDED.\"order\"");
+      "INSERT INTO t (\"id\", \"order\") VALUES ($1, $2) ON CONFLICT (\"id\") DO UPDATE SET \"order\" = $3");
+    assertThat(upsert.params()).containsExactly(1, 2, 2);
   }
 
   @DisplayName("should set the key to itself when the key is the only column of an upsert")
@@ -71,7 +72,7 @@ class ColumnValuesTest {
       .toUpsert("t", "id");
 
     // assert
-    assertThat(upsert.toPostgres()).endsWith("ON CONFLICT (\"id\") DO UPDATE SET \"id\" = EXCLUDED.\"id\"");
+    assertThat(upsert.toPostgres()).endsWith("ON CONFLICT (\"id\") DO UPDATE SET \"id\" = $2");
   }
 
   @DisplayName("should bind assignments before the condition when an update is rendered")

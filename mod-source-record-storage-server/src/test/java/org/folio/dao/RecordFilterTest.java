@@ -3,11 +3,8 @@ package org.folio.dao;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.folio.dao.util.RecordDaoUtil.filterRecordBySnapshotId;
 import static org.folio.dao.util.RecordDaoUtil.filterRecordByState;
-import static org.folio.rest.jooq.Tables.RECORDS_LB;
 
 import java.util.List;
-import org.folio.rest.jooq.enums.RecordState;
-import org.jooq.impl.DSL;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -26,7 +23,7 @@ class RecordFilterTest {
       .withUpdatedDateRange(null, null);
 
     // assert
-    assertThat(filter.toCondition()).hasToString(DSL.noCondition().toString());
+    assertThat(filter.toCondition().isNone()).isTrue();
   }
 
   @DisplayName("should require every criterion when criteria are combined")
@@ -49,8 +46,10 @@ class RecordFilterTest {
     var filter = RecordFilter.all().withDeleted(null);
 
     // assert
-    assertThat(filter.toCondition())
-      .hasToString(RECORDS_LB.STATE.in(RecordState.ACTUAL, RecordState.DELETED).toString());
+    var sql = filter.toCondition().toSql();
+    assertThat(sql.text())
+      .isEqualTo("(\"records_lb\".\"state\" = ?::record_state) OR (\"records_lb\".\"state\" = ?::record_state)");
+    assertThat(sql.params()).containsExactly("ACTUAL", "DELETED");
   }
 
   @DisplayName("should leave the original filter unchanged when a criterion is added")
@@ -63,6 +62,6 @@ class RecordFilterTest {
     original.withSnapshotId(SNAPSHOT_ID);
 
     // assert
-    assertThat(original.toCondition()).hasToString(DSL.noCondition().toString());
+    assertThat(original.toCondition().isNone()).isTrue();
   }
 }

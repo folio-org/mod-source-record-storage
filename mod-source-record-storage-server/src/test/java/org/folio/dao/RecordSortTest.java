@@ -2,7 +2,6 @@ package org.folio.dao;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.folio.rest.jooq.Tables.RECORDS_LB;
 
 import java.util.List;
 import javax.ws.rs.BadRequestException;
@@ -18,8 +17,8 @@ class RecordSortTest {
     var sort = RecordSort.parse(List.of("order,DESC", "matchedId"), false);
 
     // assert
-    assertThat(sort.toOrderFields())
-      .containsExactly(RECORDS_LB.ORDER.desc(), RECORDS_LB.MATCHED_ID.sortDefault());
+    assertThat(sort.toOrderBy().terms())
+      .containsExactly("\"records_lb\".\"order\" DESC", "\"records_lb\".\"matched_id\"");
   }
 
   @DisplayName("should sort by id when orderBy is empty for offset paging")
@@ -29,7 +28,7 @@ class RecordSortTest {
     var sort = RecordSort.parse(List.of(), true);
 
     // assert
-    assertThat(sort.toOrderFields()).containsExactly(RECORDS_LB.ID.asc());
+    assertThat(sort.toOrderBy().terms()).containsExactly("\"records_lb\".\"id\" ASC");
   }
 
   @DisplayName("should reject orderBy when it names an unknown property")

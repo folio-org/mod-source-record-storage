@@ -5,7 +5,7 @@ import org.folio.services.util.parser.lexeme.Lexicon;
 import java.util.Map;
 
 import static java.lang.String.format;
-import static org.folio.rest.jooq.Tables.RECORDS_LB;
+import static org.folio.dao.table.RecordsTable.LEADER_RECORD_STATUS;
 import static org.folio.services.util.parser.lexeme.Lexicon.BINARY_OPERATOR_EQUALS;
 import static org.folio.services.util.parser.lexeme.Lexicon.BINARY_OPERATOR_NOT_EQUALS;
 
@@ -19,7 +19,7 @@ import static org.folio.services.util.parser.lexeme.Lexicon.BINARY_OPERATOR_NOT_
 public class LeaderBinaryOperand extends BinaryOperandLexeme {
 
   private static final Map<String, String> LEADER_POSITIONS_TO_INDEXED_COLUMNS =
-    Map.of("p_05", RECORDS_LB.LEADER_RECORD_STATUS.getName());
+    Map.of("p_05", LEADER_RECORD_STATUS);
 
   private final boolean indexedFieldOperand;
 

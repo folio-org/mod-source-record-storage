@@ -36,7 +36,6 @@ import org.folio.rest.jaxrs.model.RawRecord;
 import org.folio.rest.jaxrs.model.Record;
 import org.folio.rest.jaxrs.model.Snapshot;
 import org.folio.rest.jaxrs.model.SourceRecord;
-import org.folio.rest.jooq.enums.RecordState;
 import org.folio.services.AbstractLBServiceTest;
 import org.folio.services.RecordService;
 import org.folio.services.RecordServiceImpl;
@@ -116,7 +115,7 @@ public class AuthorityDomainKafkaHandlerTest extends AbstractLBServiceTest {
     payload.put("tenant", TENANT_ID);
 
     handler.handle(new KafkaConsumerRecordImpl<>(getConsumerRecord(payload)))
-      .compose(ar -> recordService.getSourceRecordById(record.getId(), IdType.RECORD, RecordState.DELETED, TENANT_ID))
+      .compose(ar -> recordService.getSourceRecordById(record.getId(), IdType.RECORD, Record.State.DELETED, TENANT_ID))
       .onComplete(testContext.succeeding(result -> testContext.verify(() -> {
         assertTrue(result.isPresent());
         SourceRecord updatedRecord = result.get();
@@ -141,7 +140,7 @@ public class AuthorityDomainKafkaHandlerTest extends AbstractLBServiceTest {
     payload.put("tenant", TENANT_ID);
 
     handler.handle(new KafkaConsumerRecordImpl<>(getConsumerRecord(payload)))
-      .compose(ar -> recordService.getSourceRecordById(record.getId(), IdType.RECORD, RecordState.ACTUAL, TENANT_ID))
+      .compose(ar -> recordService.getSourceRecordById(record.getId(), IdType.RECORD, Record.State.ACTUAL, TENANT_ID))
       .onComplete(testContext.succeeding(result -> testContext.verify(() -> {
         assertFalse(result.isPresent());
         testContext.completeNow();

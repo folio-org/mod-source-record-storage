@@ -1,6 +1,6 @@
 package org.folio.dao;
 
-import org.jooq.Condition;
+import org.folio.dao.sql.SqlCondition;
 
 /**
  * Lets the tests search with jOOQ conditions that the typed {@link RecordFilter}
@@ -11,7 +11,7 @@ public final class QueryTestUtil {
   private QueryTestUtil() {
   }
 
-  public static RecordFilter recordFilter(Condition condition) {
+  public static RecordFilter recordFilter(SqlCondition condition) {
     return RecordFilter.of(condition);
   }
 }

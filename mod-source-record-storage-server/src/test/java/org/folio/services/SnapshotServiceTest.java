@@ -1,5 +1,7 @@
 package org.folio.services;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -25,9 +27,9 @@ import org.folio.dao.util.SnapshotDaoUtil;
 import org.folio.rest.jaxrs.model.Snapshot;
 import org.folio.rest.jaxrs.model.Snapshot.Status;
 import org.folio.rest.jaxrs.model.SnapshotCollection;
-import org.folio.rest.jooq.enums.JobExecutionStatus;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -66,7 +68,7 @@ public class SnapshotServiceTest extends AbstractLBServiceTest {
         testContext.failNow(batch.cause());
         return;
       }
-      SnapshotFilter filter = SnapshotFilter.all().withStatus(JobExecutionStatus.PROCESSING_IN_PROGRESS.name());
+      SnapshotFilter filter = SnapshotFilter.all().withStatus(Snapshot.Status.PROCESSING_IN_PROGRESS.value());
       SnapshotSort sort = SnapshotSort.parse(List.of("processingStartedDate,DESC"), false);
       snapshotService.getSnapshots(filter, sort, 0, 2, TENANT_ID).onComplete(get -> {
         if (get.failed()) {
@@ -80,6 +82,25 @@ public class SnapshotServiceTest extends AbstractLBServiceTest {
         testContext.completeNow();
       });
     });
+  }
+
+  @DisplayName("should write the given created date when an existing snapshot is saved again")
+  @Test
+  void shouldWriteGivenCreatedDate_whenExistingSnapshotIsSavedAgain(VertxTestContext testContext) {
+    // arrange
+    Snapshot snapshot = TestMocks.getSnapshot(0);
+    var queryExecutor = postgresClientFactory.getQueryExecutor(TENANT_ID);
+    // the insert trigger sets the created date to now
+    var inserted = SnapshotDaoUtil.save(queryExecutor, snapshot);
+
+    // act
+    var savedAgain = inserted.compose(first -> SnapshotDaoUtil.save(queryExecutor, snapshot));
+
+    // assert
+    savedAgain.onComplete(testContext.succeeding(saved -> testContext.verify(() -> {
+      assertThat(saved.getMetadata().getCreatedDate()).isEqualTo(snapshot.getMetadata().getCreatedDate());
+      testContext.completeNow();
+    })));
   }
 
   @Test

@@ -1,12 +1,13 @@
 package org.folio.dao.util;
 
 import static org.folio.dao.util.RecordDaoUtil.filterRecordByType;
-import static org.folio.rest.jooq.Tables.RECORDS_LB;
+import static org.folio.dao.table.RecordsTable.LEADER_RECORD_STATUS;
+import static org.folio.dao.table.RecordsTable.qualified;
 
 import java.io.IOException;
 import java.util.Objects;
 import io.xlate.edi.stream.EDIStreamException;
-import org.jooq.Condition;
+import org.folio.dao.sql.SqlCondition;
 
 import org.folio.rest.jaxrs.model.Record;
 
@@ -27,12 +28,12 @@ public enum RecordType implements ParsedRecordType {
     }
 
     @Override
-    public Condition getSourceRecordImplicitCondition() {
-      return filterRecordByType(this.name()).and(RECORDS_LB.LEADER_RECORD_STATUS.isNotNull());
+    public SqlCondition getSourceRecordImplicitCondition() {
+      return filterRecordByType(this.name()).and(SqlCondition.of(qualified(LEADER_RECORD_STATUS) + " IS NOT NULL"));
     }
 
     @Override
-    public Condition getRecordImplicitCondition() {
+    public SqlCondition getRecordImplicitCondition() {
       return filterRecordByType(this.name());
     }
 
@@ -45,13 +46,13 @@ public enum RecordType implements ParsedRecordType {
     }
 
     @Override
-    public Condition getRecordImplicitCondition() {
+    public SqlCondition getRecordImplicitCondition() {
       return filterRecordByType(this.name());
     }
 
     @Override
-    public Condition getSourceRecordImplicitCondition() {
-      return filterRecordByType(this.name()).and(RECORDS_LB.LEADER_RECORD_STATUS.isNotNull());
+    public SqlCondition getSourceRecordImplicitCondition() {
+      return filterRecordByType(this.name()).and(SqlCondition.of(qualified(LEADER_RECORD_STATUS) + " IS NOT NULL"));
     }
 
   },
@@ -63,13 +64,13 @@ public enum RecordType implements ParsedRecordType {
     }
 
     @Override
-    public Condition getRecordImplicitCondition() {
+    public SqlCondition getRecordImplicitCondition() {
       return filterRecordByType(this.name());
     }
 
     @Override
-    public Condition getSourceRecordImplicitCondition() {
-      return filterRecordByType(this.name()).and(RECORDS_LB.LEADER_RECORD_STATUS.isNotNull());
+    public SqlCondition getSourceRecordImplicitCondition() {
+      return filterRecordByType(this.name()).and(SqlCondition.of(qualified(LEADER_RECORD_STATUS) + " IS NOT NULL"));
     }
   },
 
@@ -89,12 +90,12 @@ public enum RecordType implements ParsedRecordType {
     }
 
     @Override
-    public Condition getRecordImplicitCondition() {
+    public SqlCondition getRecordImplicitCondition() {
       return filterRecordByType(this.name());
     }
 
     @Override
-    public Condition getSourceRecordImplicitCondition() {
+    public SqlCondition getSourceRecordImplicitCondition() {
       return filterRecordByType(this.name());
     }
 

@@ -14,8 +14,7 @@ import static org.folio.dao.util.RecordDaoUtil.filterRecordByUpdatedDateRange;
 
 import java.util.Date;
 import java.util.List;
-import org.jooq.Condition;
-import org.jooq.impl.DSL;
+import org.folio.dao.sql.SqlCondition;
 
 /**
  * Immutable filter of the records to search for, used by the services and the REST layer
@@ -27,11 +26,11 @@ import org.jooq.impl.DSL;
  */
 public final class RecordFilter {
 
-  private static final RecordFilter ALL = new RecordFilter(DSL.noCondition());
+  private static final RecordFilter ALL = new RecordFilter(SqlCondition.none());
 
-  private final Condition condition;
+  private final SqlCondition condition;
 
-  private RecordFilter(Condition condition) {
+  private RecordFilter(SqlCondition condition) {
     this.condition = condition;
   }
 
@@ -110,15 +109,15 @@ public final class RecordFilter {
   /**
    * Wraps a jOOQ condition: for the DAO layer only, the services use the typed {@code with*} methods.
    */
-  static RecordFilter of(Condition condition) {
+  static RecordFilter of(SqlCondition condition) {
     return new RecordFilter(condition);
   }
 
-  Condition toCondition() {
+  SqlCondition toCondition() {
     return condition;
   }
 
-  private RecordFilter and(Condition other) {
+  private RecordFilter and(SqlCondition other) {
     return new RecordFilter(condition.and(other));
   }
 }

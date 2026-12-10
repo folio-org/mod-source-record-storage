@@ -6,7 +6,7 @@ import io.vertx.reactivex.core.Vertx;
 import org.folio.TestUtil;
 import org.folio.postgres.testing.PostgresTesterContainer;
 import org.folio.rest.tools.utils.Envs;
-import org.jooq.DSLContext;
+import org.folio.dao.sql.Sql;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -71,7 +71,7 @@ class PostgresClientFactorySslTest {
     config(vertx, SERVER_PEM);
 
     // when
-    postgresClientFactory.getQueryExecutor("reactivessl").execute(DSLContext::selectOne)
+    postgresClientFactory.getQueryExecutor("reactivessl").execute(Sql.of("SELECT 1"))
       // then
       .onComplete(vtc.succeeding(rowSet -> {
         assertThat(rowSet.size(), is(1));
@@ -86,7 +86,7 @@ class PostgresClientFactorySslTest {
     config(vertx, null);
 
     // when
-    postgresClientFactory.getQueryExecutor("reactivenossl").execute(DSLContext::selectOne)
+    postgresClientFactory.getQueryExecutor("reactivenossl").execute(Sql.of("SELECT 1"))
       // then
       .onComplete(vtc.failing(e -> {
         assertThat(e.getMessage(), containsString("no encryption"));
@@ -101,7 +101,7 @@ class PostgresClientFactorySslTest {
     config(vertx, SERVER_WRONG_PEM);
 
     // when
-    postgresClientFactory.getQueryExecutor("reactivewrongcert").execute(DSLContext::selectOne)
+    postgresClientFactory.getQueryExecutor("reactivewrongcert").execute(Sql.of("SELECT 1"))
       // then
       .onComplete(vtc.failing(e -> {
         assertThat(e.getMessage(), containsString("SSL handshake failed"));

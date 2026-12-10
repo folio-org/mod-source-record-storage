@@ -2,7 +2,9 @@ package org.folio.services;
 
 import static org.folio.dao.QueryTestUtil.recordFilter;
 import static java.util.Comparator.comparing;
-import static org.folio.rest.jooq.Tables.RECORDS_LB;
+import static org.folio.dao.table.RecordsTable.CREATED_DATE;
+import static org.folio.dao.table.RecordsTable.MATCHED_ID;
+import static org.folio.dao.table.RecordsTable.qualified;
 import static org.folio.services.RecordServiceImpl.INDICATOR;
 import static org.folio.services.RecordServiceImpl.SUBFIELD_S;
 import static org.folio.services.RecordServiceImpl.UPDATE_RECORD_DUPLICATE_EXCEPTION;
@@ -70,13 +72,11 @@ import org.folio.rest.jaxrs.model.RecordsBatchResponse;
 import org.folio.rest.jaxrs.model.Snapshot;
 import org.folio.rest.jaxrs.model.SourceRecord;
 import org.folio.rest.jaxrs.model.StrippedParsedRecord;
-import org.folio.rest.jooq.enums.RecordState;
 import org.folio.services.caches.ConsortiumConfigurationCache;
 import org.folio.services.domainevent.RecordDomainEventPublisher;
 import org.folio.services.exceptions.DuplicateRecordException;
 import org.folio.services.exceptions.RecordOptimisticLockingException;
-import org.jooq.Condition;
-import org.jooq.impl.DSL;
+import org.folio.dao.sql.SqlCondition;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -448,7 +448,7 @@ public class RecordServiceTest extends AbstractLBServiceTest {
 
   @Test
   void shouldRollbackAndCloseWhenStreamRecordsQueryFails(VertxTestContext testContext) {
-    RecordFilter badFilter = recordFilter(DSL.field("nonexistent_column").eq("value"));
+    RecordFilter badFilter = recordFilter(SqlCondition.of("nonexistent_column = ?", "value"));
     RecordSort sort = RecordSort.parse(List.of("order,ASC"), false);
 
     Flowable.range(0, 5)
@@ -1290,8 +1290,8 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         assertNotNull(update.result().getParsedRecord());
         assertNull(update.result().getErrorRecord());
         compareRecords(expected, update.result());
-        Condition condition = RECORDS_LB.MATCHED_ID.eq(UUID.fromString(expected.getMatchedId()))
-          .and(RECORDS_LB.STATE.eq(RecordState.OLD));
+        SqlCondition condition = SqlCondition.of(qualified(MATCHED_ID) + " = ?", UUID.fromString(expected.getMatchedId()))
+          .and(RecordDaoUtil.filterRecordByState(Record.State.OLD));
         recordDao.getRecordByCondition(condition, TENANT_ID).onComplete(get -> {
           if (get.failed()) {
             testContext.failNow(get.cause());
@@ -1381,8 +1381,8 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         assertNotNull(update.result().getParsedRecord());
         assertNull(update.result().getErrorRecord());
         compareRecords(expected, update.result());
-        Condition condition = RECORDS_LB.MATCHED_ID.eq(UUID.fromString(expected.getMatchedId()))
-          .and(RECORDS_LB.STATE.eq(RecordState.OLD));
+        SqlCondition condition = SqlCondition.of(qualified(MATCHED_ID) + " = ?", UUID.fromString(expected.getMatchedId()))
+          .and(RecordDaoUtil.filterRecordByState(Record.State.OLD));
         recordDao.getRecordByCondition(condition, TENANT_ID).onComplete(get -> {
           if (get.failed()) {
             testContext.failNow(get.cause());
@@ -1910,7 +1910,7 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         testContext.failNow(batch.cause());
         return;
       }
-      RecordFilter filter = recordFilter(RECORDS_LB.CREATED_DATE.between(earliestDate, latestDate));
+      RecordFilter filter = recordFilter(SqlCondition.of(qualified(CREATED_DATE) + " BETWEEN ? AND ?", earliestDate, latestDate));
       RecordSort sort = RecordSort.parse(List.of("order,ASC"), false);
       recordService.getRecords(filter, RecordType.MARC_BIB, sort, 0, 15, TENANT_ID).onComplete(get -> {
         if (get.failed()) {
@@ -2052,7 +2052,7 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         assertEquals(0, batch.getErrorMessages().size());
         assertEquals(expected.size(), batch.getTotalRecords());
         compareRecords(expected, batch.getRecords());
-        RecordDaoUtil.countByCondition(postgresClientFactory.getQueryExecutor(TENANT_ID), DSL.trueCondition())
+        RecordDaoUtil.countByCondition(postgresClientFactory.getQueryExecutor(TENANT_ID), SqlCondition.none())
           .onComplete(count -> testContext.verify(() -> {
             assertTrue(count.succeeded());
             assertEquals(expected.size(), count.result());
@@ -2079,7 +2079,7 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         compareRecords(expected, batch.getRecords());
         checkRecordErrorRecords(batch.getRecords(), TestMocks.getErrorRecord(0).getContent().toString(),
           TestMocks.getErrorRecord(0).getDescription());
-        RecordDaoUtil.countByCondition(postgresClientFactory.getQueryExecutor(TENANT_ID), DSL.trueCondition())
+        RecordDaoUtil.countByCondition(postgresClientFactory.getQueryExecutor(TENANT_ID), SqlCondition.none())
           .onComplete(count -> testContext.verify(() -> {
             assertTrue(count.succeeded());
             assertEquals(expected.size(), count.result());
@@ -2205,7 +2205,7 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         return;
       }
 
-      RecordFilter filter = recordFilter(RECORDS_LB.CREATED_DATE.between(earliestDate, latestDate));
+      RecordFilter filter = recordFilter(SqlCondition.of(qualified(CREATED_DATE) + " BETWEEN ? AND ?", earliestDate, latestDate));
       RecordSort sort = RecordSort.unsorted();
       recordService.getSourceRecords(filter, RecordType.MARC_BIB, sort, 0, 10, TENANT_ID).onComplete(get -> {
         if (get.failed()) {
@@ -2287,7 +2287,7 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         return;
       }
       recordService
-        .getSourceRecordById(expected.getMatchedId(), IdType.RECORD, RecordState.ACTUAL, TENANT_ID)
+        .getSourceRecordById(expected.getMatchedId(), IdType.RECORD, Record.State.ACTUAL, TENANT_ID)
         .onComplete(get -> {
           if (get.failed()) {
             testContext.failNow(get.cause());
@@ -2303,7 +2303,7 @@ public class RecordServiceTest extends AbstractLBServiceTest {
 
   private void notGetMarcSourceRecordById(VertxTestContext testContext, Record expected) {
     recordService
-      .getSourceRecordById(expected.getMatchedId(), IdType.RECORD, RecordState.ACTUAL, TENANT_ID)
+      .getSourceRecordById(expected.getMatchedId(), IdType.RECORD, Record.State.ACTUAL, TENANT_ID)
       .onComplete(get -> {
         if (get.failed()) {
           testContext.failNow(get.cause());

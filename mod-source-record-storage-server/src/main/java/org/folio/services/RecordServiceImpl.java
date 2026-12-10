@@ -101,7 +101,6 @@ public class RecordServiceImpl implements RecordService {
   private static final Character CORRECTED_LEADER_RECORD_STATUS = 'c';
   public static final String UPDATE_RECORD_DUPLICATE_EXCEPTION = "Incoming record could be a duplicate, incoming record generation should not be the same as matched record generation and the execution of job should be started after of creating the previous record generation";
   public static final String EXTERNAL_IDS_MISSING_ERROR = "MARC_BIB records must contain external instance and hr id's and 001 field into parsed record";
-  protected static final String UPDATE_RECORD_WITH_LINKED_DATA_ID_EXCEPTION = "Record with source=LINKED_DATA cannot be updated using QuickMARC. Please use Linked Data Editor.";
   public static final char SUBFIELD_S = 's';
   public static final char INDICATOR = 'f';
   private static final String TAG_001 = "001";
@@ -122,7 +121,8 @@ public class RecordServiceImpl implements RecordService {
   }
 
   @Override
-  public Flowable<Record> streamRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, String tenantId) {
+  public Flowable<Record> streamRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset,
+                                        int limit, String tenantId) {
     return recordDao.streamRecords(filter, recordType, sort, offset, limit, tenantId);
   }
 
@@ -300,7 +300,8 @@ public class RecordServiceImpl implements RecordService {
   }
 
   @Override
-  public Flowable<SourceRecord> streamSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, String tenantId) {
+  public Flowable<SourceRecord> streamSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort,
+                                                    int offset, int limit, String tenantId) {
     return recordDao.streamSourceRecords(filter, recordType, sort, offset, limit, tenantId);
   }
 
@@ -383,7 +384,8 @@ public class RecordServiceImpl implements RecordService {
   }
 
   @Override
-  public Future<Optional<SourceRecord>> getSourceRecordById(String id, IdType idType, Record.State state, String tenantId) {
+  public Future<Optional<SourceRecord>> getSourceRecordById(String id, IdType idType, Record.State state,
+                                                            String tenantId) {
     return recordDao.getSourceRecordByExternalId(id, idType, state, tenantId);
   }
 

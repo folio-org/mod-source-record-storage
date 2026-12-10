@@ -12,6 +12,12 @@ import java.util.List;
  * <p>Pieces are composed with {@link #append}, and the numbered placeholders that PostgreSQL expects
  * ({@code $1, $2, ...}) are only produced when the statement is complete, by {@link #toPostgres()}.
  * Values are always bound, never written into the text.
+ *
+ * <p>Every {@code ?} is a placeholder, except in {@code '...'} string literals and {@code "..."} quoted
+ * identifiers. The text must not contain the jsonb operators {@code ?}, {@code ?|} and {@code ?&}
+ * (use {@code jsonb_exists}, {@code jsonb_exists_any} and {@code jsonb_exists_all}), nor a {@code ?} in a
+ * comment, a dollar-quoted string or an {@code E'...'} string with an escaped quote: they would be read as
+ * placeholders, or fail the check of the number of values.
  */
 public final class Sql {
 
@@ -104,6 +110,21 @@ public final class Sql {
   @Override
   public String toString() {
     return text + " " + params;
+  }
+
+  /**
+   * Quotes an identifier, so that names such as {@code order} are not read as keywords;
+   * a double quote in it is doubled. Only for trusted names, such as table and column constants.
+   */
+  public static String quote(String identifier) {
+    return '"' + identifier.replace("\"", "\"\"") + '"';
+  }
+
+  /**
+   * @return the column qualified with its table or alias, {@code "table"."column"}, as needed in joins
+   */
+  public static String column(String table, String column) {
+    return quote(table) + "." + quote(column);
   }
 
   private static int countPlaceholders(String text) {

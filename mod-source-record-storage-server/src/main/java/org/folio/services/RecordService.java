@@ -37,7 +37,8 @@ public interface RecordService {
    * @param tenantId    tenant id
    * @return {@link Future} of {@link RecordCollection}
    */
-  Future<RecordCollection> getRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, String tenantId);
+  Future<RecordCollection> getRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset,
+                                      int limit, String tenantId);
 
   /**
    * Stream {@link Record} by {@link RecordFilter} and {@link RecordSort} with offset and limit
@@ -50,7 +51,8 @@ public interface RecordService {
    * @param tenantId    tenant id
    * @return {@link Flowable} of {@link Record}
    */
-  Flowable<Record> streamRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, String tenantId);
+  Flowable<Record> streamRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit,
+                                 String tenantId);
 
   /**
    * Searches for record by id
@@ -124,7 +126,8 @@ public interface RecordService {
    * @param tenantId    tenant id
    * @return future with {@link SourceRecordCollection}
    */
-  Future<SourceRecordCollection> getSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, String tenantId);
+  Future<SourceRecordCollection> getSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort,
+                                                  int offset, int limit, String tenantId);
 
   /**
    * Stream {@link SourceRecord} by {@link RecordFilter} and {@link RecordSort} with offset and limit
@@ -137,7 +140,8 @@ public interface RecordService {
    * @param tenantId    tenant id
    * @return {@link Flowable} of {@link SourceRecord}
    */
-  Flowable<SourceRecord> streamSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, String tenantId);
+  Flowable<SourceRecord> streamSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset,
+                                             int limit, String tenantId);
 
   /**
    * Stream [instanceId, totalCount]  of the marc record by search expressions with offset and limit

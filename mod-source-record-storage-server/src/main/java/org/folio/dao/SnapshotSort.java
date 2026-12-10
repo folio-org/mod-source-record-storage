@@ -1,9 +1,8 @@
 package org.folio.dao;
 
-import static org.folio.dao.util.SnapshotDaoUtil.toSnapshotOrderBy;
-
 import java.util.List;
 import org.folio.dao.sql.OrderBy;
+import org.folio.dao.table.SnapshotsTable;
 
 /**
  * Immutable sort order of the snapshots to search for, used by the services and the REST layer
@@ -36,7 +35,7 @@ public final class SnapshotSort {
    * @throws javax.ws.rs.BadRequestException when a property or a direction is unknown
    */
   public static SnapshotSort parse(List<String> orderBy, boolean forOffset) {
-    return new SnapshotSort(toSnapshotOrderBy(orderBy, forOffset));
+    return new SnapshotSort(OrderBy.parse(orderBy, SnapshotsTable.COLUMN_SET, forOffset, SnapshotsTable.ID));
   }
 
   OrderBy toOrderBy() {

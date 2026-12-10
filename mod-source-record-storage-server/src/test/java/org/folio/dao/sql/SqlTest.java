@@ -68,4 +68,24 @@ class SqlTest {
     assertThat(tuple.size()).isEqualTo(1);
     assertThat(tuple.getValue(0)).isNull();
   }
+
+  @DisplayName("should double a double quote when an identifier is quoted")
+  @Test
+  void shouldDoubleDoubleQuote_whenIdentifierIsQuoted() {
+    // act
+    var quoted = Sql.quote("a\"b");
+
+    // assert
+    assertThat(quoted).isEqualTo("\"a\"\"b\"");
+  }
+
+  @DisplayName("should quote table and column when a column is qualified")
+  @Test
+  void shouldQuoteTableAndColumn_whenColumnIsQualified() {
+    // act
+    var column = Sql.column("records_lb", "order");
+
+    // assert
+    assertThat(column).isEqualTo("\"records_lb\".\"order\"");
+  }
 }

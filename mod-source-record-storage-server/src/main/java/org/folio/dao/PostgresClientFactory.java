@@ -103,7 +103,6 @@ public class PostgresClientFactory {
   @SuppressWarnings("java:S3749")
   private final Map<String, Pool> poolCache = new ConcurrentHashMap<>();
 
-
   /*
    * Defaults are assigned here as well so that a factory created outside of Spring, as tests do,
    * retries like the module does.

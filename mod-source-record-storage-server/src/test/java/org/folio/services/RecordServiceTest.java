@@ -1290,7 +1290,8 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         assertNotNull(update.result().getParsedRecord());
         assertNull(update.result().getErrorRecord());
         compareRecords(expected, update.result());
-        SqlCondition condition = SqlCondition.of(qualified(MATCHED_ID) + " = ?", UUID.fromString(expected.getMatchedId()))
+        SqlCondition condition = SqlCondition
+          .of(qualified(MATCHED_ID) + " = ?", UUID.fromString(expected.getMatchedId()))
           .and(RecordDaoUtil.filterRecordByState(Record.State.OLD));
         recordDao.getRecordByCondition(condition, TENANT_ID).onComplete(get -> {
           if (get.failed()) {
@@ -1381,7 +1382,8 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         assertNotNull(update.result().getParsedRecord());
         assertNull(update.result().getErrorRecord());
         compareRecords(expected, update.result());
-        SqlCondition condition = SqlCondition.of(qualified(MATCHED_ID) + " = ?", UUID.fromString(expected.getMatchedId()))
+        SqlCondition condition = SqlCondition
+          .of(qualified(MATCHED_ID) + " = ?", UUID.fromString(expected.getMatchedId()))
           .and(RecordDaoUtil.filterRecordByState(Record.State.OLD));
         recordDao.getRecordByCondition(condition, TENANT_ID).onComplete(get -> {
           if (get.failed()) {
@@ -1910,7 +1912,8 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         testContext.failNow(batch.cause());
         return;
       }
-      RecordFilter filter = recordFilter(SqlCondition.of(qualified(CREATED_DATE) + " BETWEEN ? AND ?", earliestDate, latestDate));
+      RecordFilter filter = recordFilter(
+        SqlCondition.of(qualified(CREATED_DATE) + " BETWEEN ? AND ?", earliestDate, latestDate));
       RecordSort sort = RecordSort.parse(List.of("order,ASC"), false);
       recordService.getRecords(filter, RecordType.MARC_BIB, sort, 0, 15, TENANT_ID).onComplete(get -> {
         if (get.failed()) {
@@ -2205,7 +2208,8 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         return;
       }
 
-      RecordFilter filter = recordFilter(SqlCondition.of(qualified(CREATED_DATE) + " BETWEEN ? AND ?", earliestDate, latestDate));
+      RecordFilter filter = recordFilter(
+        SqlCondition.of(qualified(CREATED_DATE) + " BETWEEN ? AND ?", earliestDate, latestDate));
       RecordSort sort = RecordSort.unsorted();
       recordService.getSourceRecords(filter, RecordType.MARC_BIB, sort, 0, 10, TENANT_ID).onComplete(get -> {
         if (get.failed()) {

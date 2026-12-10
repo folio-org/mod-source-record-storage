@@ -47,7 +47,8 @@ public interface RecordDao {
    * @param tenantId    tenant id
    * @return {@link Future} of {@link RecordCollection}
    */
-  Future<RecordCollection> getRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, String tenantId);
+  Future<RecordCollection> getRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset,
+                                      int limit, String tenantId);
 
   /**
    * Searches for {@link Record} by {@link RecordFilter} and {@link RecordSort} with offset and limit
@@ -61,7 +62,8 @@ public interface RecordDao {
    * @param tenantId         tenant id
    * @return {@link Future} of {@link RecordCollection}
    */
-  Future<RecordCollection> getRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, boolean returnTotalCount, String tenantId);
+  Future<RecordCollection> getRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset,
+                                      int limit, boolean returnTotalCount, String tenantId);
 
   /**
    * Searches for records by {@link SqlCondition} with only {@link ParsedRecord} content
@@ -120,8 +122,8 @@ public interface RecordDao {
    * @param tenantId    tenant id
    * @return {@link Flowable} of {@link Record}
    */
-  Flowable<Record> streamRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, String tenantId);
-
+  Flowable<Record> streamRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit,
+                                 String tenantId);
 
   /**
    * Stream [instanceId, totalCount] of the marc record by search expressions with offset and limit
@@ -297,7 +299,8 @@ public interface RecordDao {
    * @param tenantId    tenant id
    * @return future with {@link SourceRecordCollection}
    */
-  Future<SourceRecordCollection> getSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, String tenantId);
+  Future<SourceRecordCollection> getSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort,
+                                                  int offset, int limit, String tenantId);
 
   /**
    * Stream {@link SourceRecord} by {@link RecordFilter} and {@link RecordSort} with offset and limit
@@ -310,7 +313,8 @@ public interface RecordDao {
    * @param tenantId    tenant id
    * @return {@link Flowable} of {@link SourceRecord}
    */
-  Flowable<SourceRecord> streamSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, String tenantId);
+  Flowable<SourceRecord> streamSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset,
+                                             int limit, String tenantId);
 
   /**
    * Searches for {@link SourceRecord} where id in a list of ids defined by external id type. i.e. INSTANCE or RECORD
@@ -351,7 +355,8 @@ public interface RecordDao {
    * @param tenantId       tenant id
    * @return return future with optional {@link SourceRecord}
    */
-  Future<Optional<SourceRecord>> getSourceRecordByExternalId(String id, IdType idType, Record.State state, String tenantId);
+  Future<Optional<SourceRecord>> getSourceRecordByExternalId(String id, IdType idType, Record.State state,
+                                                             String tenantId);
 
   /**
    * Searches for {@link SourceRecord} by external entity which was created from desired record by specific type.
@@ -362,7 +367,8 @@ public interface RecordDao {
    * @param state external record state on which source record will be searched
    * @return return future with optional {@link SourceRecord}
    */
-  Future<Optional<SourceRecord>> getSourceRecordByExternalId(QueryExecutor queryExecutor, String id, IdType idType, Record.State state);
+  Future<Optional<SourceRecord>> getSourceRecordByExternalId(QueryExecutor queryExecutor, String id, IdType idType,
+                                                             Record.State state);
 
   /**
    * Deletes in transaction all records associated with specified snapshot and snapshot itself

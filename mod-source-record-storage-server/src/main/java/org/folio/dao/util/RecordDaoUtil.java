@@ -4,7 +4,6 @@ import static com.google.common.base.CaseFormat.LOWER_CAMEL;
 import static com.google.common.base.CaseFormat.LOWER_UNDERSCORE;
 import static java.lang.String.format;
 
-import static org.folio.dao.table.RecordsTable.COLUMN_SET;
 import static org.folio.dao.table.RecordsTable.CREATED_BY_USER_ID;
 import static org.folio.dao.table.RecordsTable.CREATED_DATE;
 import static org.folio.dao.table.RecordsTable.EXTERNAL_HRID;
@@ -43,7 +42,6 @@ import io.vertx.sqlclient.RowSet;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.folio.dao.sql.ColumnValues;
-import org.folio.dao.sql.OrderBy;
 import org.folio.dao.sql.Sql;
 import org.folio.dao.sql.SqlCondition;
 import org.folio.dao.util.executor.QueryExecutor;
@@ -80,7 +78,6 @@ public final class RecordDaoUtil {
     return getIdCondition(idType, column -> SqlCondition.of(column + " = ?", toUUID(externalId)));
   }
 
-
   /**
    * Get {@link SqlCondition} where in external list ids and {@link IdType}
    *
@@ -91,7 +88,6 @@ public final class RecordDaoUtil {
   public static SqlCondition getExternalIdsCondition(List<String> externalIds, IdType idType) {
     return getIdCondition(idType, column -> SqlCondition.of(column + " = ANY(?)", (Object) toUUIDs(externalIds)));
   }
-
 
   /**
    * Get {@link SqlCondition} where in external list ids and {@link IdType} and match by qualifier value
@@ -112,7 +108,6 @@ public final class RecordDaoUtil {
     return recordType == null ? condition : condition.and(filterRecordByType(recordType));
   }
 
-
   /**
    * Count query by {@link SqlCondition}
    *
@@ -124,7 +119,6 @@ public final class RecordDaoUtil {
     return queryExecutor.execute(Sql.of("SELECT COUNT(*) FROM " + TABLE).append(condition.toWhere()))
       .map(rowSet -> rowSet.iterator().next().getInteger(0));
   }
-
 
   /**
    * Searches for {@link Record} by {@link SqlCondition} using {@link QueryExecutor}
@@ -140,7 +134,6 @@ public final class RecordDaoUtil {
       .map(RecordDaoUtil::toSingleOptionalRecord);
   }
 
-
   /**
    * Searches for {@link Record} by id using {@link QueryExecutor}
    *
@@ -152,7 +145,6 @@ public final class RecordDaoUtil {
     return queryExecutor.execute(Sql.of(SELECT_ALL + " WHERE " + qualified(ID) + " = ?", toUUID(id)))
       .map(RecordDaoUtil::toSingleOptionalRecord);
   }
-
 
   /**
    * Saves {@link Record} to the db using {@link QueryExecutor}
@@ -167,7 +159,6 @@ public final class RecordDaoUtil {
         .append(" RETURNING *"))
       .map(RecordDaoUtil::toSingleRecord);
   }
-
 
   /**
    * Updates {@link Record} to the db using {@link QueryExecutor}
@@ -189,7 +180,6 @@ public final class RecordDaoUtil {
         throw new NotFoundException(format(RECORD_NOT_FOUND_TEMPLATE, record.getId()));
       });
   }
-
 
   /**
    * Make sure record has id.
@@ -354,7 +344,6 @@ public final class RecordDaoUtil {
         row.getUUID(EXTERNAL_ID), null));
   }
 
-
   public static String getExternalId(ExternalIdsHolder externalIdsHolder, Record.RecordType recordType) {
     if (Objects.isNull(externalIdsHolder)) {
       return null;
@@ -448,7 +437,6 @@ public final class RecordDaoUtil {
         StringUtils.isNotEmpty(externalHrid) ? externalHrid : null);
   }
 
-
   /**
    * Get {@link SqlCondition} to filter by record id
    *
@@ -461,7 +449,6 @@ public final class RecordDaoUtil {
     }
     return SqlCondition.none();
   }
-
 
   /**
    * Get {@link SqlCondition} to filter by instance id
@@ -476,7 +463,6 @@ public final class RecordDaoUtil {
     return SqlCondition.none();
   }
 
-
   /**
    * Get {@link SqlCondition} to filter by external entity hrid
    *
@@ -490,7 +476,6 @@ public final class RecordDaoUtil {
     return SqlCondition.none();
   }
 
-
   /**
    * Get {@link SqlCondition} to filter by external entity hrid using specified values
    *
@@ -501,7 +486,6 @@ public final class RecordDaoUtil {
     return SqlCondition.of(qualified(EXTERNAL_HRID) + " = ANY(?)", (Object) externalHridValues.toArray(new String[0]));
   }
 
-
   /**
    * Get {@link SqlCondition} to filter by external entity hrid using specified values and match by qualifier value
    *
@@ -509,11 +493,11 @@ public final class RecordDaoUtil {
    * @param qualifier qualifier type and value
    * @return condition
    */
-  public static SqlCondition filterRecordByExternalHridValuesWithQualifier(List<String> externalHridValues, MatchField.QualifierMatch qualifier) {
+  public static SqlCondition filterRecordByExternalHridValuesWithQualifier(List<String> externalHridValues,
+                                                                           MatchField.QualifierMatch qualifier) {
     return filterRecordByExternalHridValues(externalHridValues)
       .and(buildQualifierCondition(qualified(EXTERNAL_HRID), qualifier));
   }
-
 
   /**
    * Get {@link SqlCondition} to filter by snapshotId id
@@ -528,7 +512,6 @@ public final class RecordDaoUtil {
     return SqlCondition.none();
   }
 
-
   /**
    * Get {@link SqlCondition} to filter by type
    *
@@ -541,7 +524,6 @@ public final class RecordDaoUtil {
     }
     return SqlCondition.none();
   }
-
 
   /**
    * Get {@link SqlCondition} to filter by type
@@ -563,7 +545,6 @@ public final class RecordDaoUtil {
     return SqlCondition.of(qualified(STATE) + " = ?::" + STATE_TYPE, state.value());
   }
 
-
   /**
    * Get {@link SqlCondition} to filter by state
    *
@@ -576,7 +557,6 @@ public final class RecordDaoUtil {
     }
     return SqlCondition.none();
   }
-
 
   /**
    * Get {@link SqlCondition} to filter by multiple entity ids values
@@ -591,7 +571,6 @@ public final class RecordDaoUtil {
     return SqlCondition.none();
   }
 
-
   /**
    * Get {@link SqlCondition} to filter by suppressFromDiscovery
    *
@@ -604,7 +583,6 @@ public final class RecordDaoUtil {
     }
     return SqlCondition.none();
   }
-
 
   /**
    * Get {@link SqlCondition} to filter by leader record status
@@ -619,7 +597,6 @@ public final class RecordDaoUtil {
     return SqlCondition.none();
   }
 
-
   /**
    * Get {@link SqlCondition} to filter by leader record status list
    *
@@ -632,7 +609,6 @@ public final class RecordDaoUtil {
     }
     return SqlCondition.none();
   }
-
 
   /**
    * Get {@link SqlCondition} to filter by range of updated date
@@ -652,7 +628,6 @@ public final class RecordDaoUtil {
     return condition;
   }
 
-
   /**
    * Get {@link SqlCondition} to filter by state ACTUAL or DELETED or ACTUAL and leader record status d, s, or x
    *
@@ -671,7 +646,6 @@ public final class RecordDaoUtil {
     return condition;
   }
 
-
   /**
    * Get {@link SqlCondition} to filter by not snapshot id
    *
@@ -685,26 +659,9 @@ public final class RecordDaoUtil {
     return SqlCondition.none();
   }
 
-
   public static SqlCondition filterRecordByExternalIdNonNull() {
     return SqlCondition.of(qualified(EXTERNAL_ID) + " IS NOT NULL");
   }
-
-
-  /**
-   * Convert {@link List} of {@link String} to {@link List} or {@link OrderField}
-   * <p>
-   * Relies on strong convention between dto property name and database column name.
-   * Property name being lower camel case and column name being lower snake case of the property name.
-   *
-   * @param orderBy   list of order strings i.e. 'order,ASC' or 'state'
-   * @param forOffset flag to ensure an order is applied
-   * @return list of sort fields
-   */
-  public static OrderBy toRecordOrderBy(List<String> orderBy, boolean forOffset) {
-    return OrderBy.parse(orderBy, COLUMN_SET, forOffset, ID, TABLE);
-  }
-
 
   private static Record toSingleRecord(RowSet<Row> rows) {
     return toRecord(rows.iterator().next());
@@ -734,7 +691,6 @@ public final class RecordDaoUtil {
     return Objects.nonNull(date) ? date.toInstant().atOffset(ZoneOffset.UTC) : null;
   }
 
-
   private static Record.RecordType toRecordType(String type) {
     try {
       return Record.RecordType.valueOf(type);
@@ -742,7 +698,6 @@ public final class RecordDaoUtil {
       throw new BadRequestException(format("Unknown record type %s", type));
     }
   }
-
 
   private static State toRecordState(String state) {
     try {
@@ -752,8 +707,6 @@ public final class RecordDaoUtil {
     }
   }
 
-
-
   private static AdditionalInfo toAdditionalInfo(Row row) {
     AdditionalInfo additionalInfo = new AdditionalInfo();
     if (Objects.nonNull(row.getBoolean(SUPPRESS_DISCOVERY))) {
@@ -761,7 +714,6 @@ public final class RecordDaoUtil {
     }
     return additionalInfo;
   }
-
 
   private static ExternalIdsHolder toExternalIdsHolder(Row row) {
     Record.RecordType recordType = Arrays.stream(Record.RecordType.values())
@@ -789,8 +741,6 @@ public final class RecordDaoUtil {
     return externalIdsHolder;
   }
 
-
-
   private static Metadata toMetadata(Row row) {
     Metadata metadata = new Metadata();
     if (Objects.nonNull(row.getUUID(CREATED_BY_USER_ID))) {
@@ -808,7 +758,6 @@ public final class RecordDaoUtil {
     return metadata;
   }
 
-
   /**
    * @param idType          id type; the instance, holdings and authority id types select the external id column
    * @param columnCondition condition on the qualified id column
@@ -817,8 +766,6 @@ public final class RecordDaoUtil {
     IdType idTypeToUse = getIdType(idType);
     return columnCondition.apply(qualified(LOWER_CAMEL.to(LOWER_UNDERSCORE, idTypeToUse.getIdField())));
   }
-
-
 
   /**
    * @param columnText text of the column, cast to text when it is not
@@ -837,7 +784,6 @@ public final class RecordDaoUtil {
     return SqlCondition.of(columnText + " LIKE ?", pattern);
   }
 
-
   private static Record.RecordType getRecordType(IdType idType) {
     return switch (idType) {
       case HOLDINGS -> Record.RecordType.MARC_HOLDING;
@@ -846,7 +792,6 @@ public final class RecordDaoUtil {
       default -> null;
     };
   }
-
 
   private static IdType getIdType(IdType idType) {
     return switch (idType) {

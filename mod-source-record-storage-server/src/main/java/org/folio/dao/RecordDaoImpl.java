@@ -13,7 +13,8 @@ import static org.folio.dao.util.RecordDaoUtil.filterRecordByMultipleIds;
 import static org.folio.dao.util.RecordDaoUtil.filterRecordByExternalIdNonNull;
 import static org.folio.dao.util.RecordDaoUtil.filterRecordByState;
 import static org.folio.dao.util.RecordDaoUtil.filterRecordByType;
-import static org.folio.dao.sql.ColumnValues.quote;
+import static org.folio.dao.sql.Sql.column;
+import static org.folio.dao.sql.Sql.quote;
 import static org.folio.dao.table.RecordsTable.qualified;
 import static org.folio.dao.util.RecordDaoUtil.getExternalHrid;
 import static org.folio.dao.util.RecordDaoUtil.getExternalId;
@@ -167,13 +168,14 @@ public class RecordDaoImpl implements RecordDao {
   private static final String ERROR_RECORDS = quote(ErrorRecordsTable.TABLE);
   private static final String SNAPSHOTS = quote(SnapshotsTable.TABLE);
   private static final String MARC_RECORDS_TABLE = "marc_records_lb";
-  private static final String TRACKING = "marc_records_tracking";
-  private static final String TRACKING_MARC_ID = TRACKING + ".marc_id";
-  private static final String TRACKING_VERSION = TRACKING + ".version";
+  private static final String TRACKING_TABLE = "marc_records_tracking";
+  private static final String TRACKING = quote(TRACKING_TABLE);
+  private static final String TRACKING_MARC_ID = column(TRACKING_TABLE, "marc_id");
+  private static final String TRACKING_VERSION = column(TRACKING_TABLE, "version");
   private static final String JOIN_RAW_RECORDS = " LEFT JOIN " + RAW_RECORDS
-    + " ON " + RECORD_ID + " = " + RAW_RECORDS + "." + quote(RawRecordsTable.ID);
+    + " ON " + RECORD_ID + " = " + column(RawRecordsTable.TABLE, RawRecordsTable.ID);
   private static final String JOIN_ERROR_RECORDS = " LEFT JOIN " + ERROR_RECORDS
-    + " ON " + RECORD_ID + " = " + ERROR_RECORDS + "." + quote(ErrorRecordsTable.ID);
+    + " ON " + RECORD_ID + " = " + column(ErrorRecordsTable.TABLE, ErrorRecordsTable.ID);
   /**
    * Joins the count of the {@link #CTE} to every row, and to a row of nulls when no row matches.
    */
@@ -195,7 +197,8 @@ public class RecordDaoImpl implements RecordDao {
   }
 
   @Override
-  public Future<RecordCollection> getRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, String tenantId) {
+  public Future<RecordCollection> getRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset,
+                                             int limit, String tenantId) {
     return getRecords(filter, recordType, sort, offset, limit, true, tenantId);
   }
 
@@ -225,7 +228,6 @@ public class RecordDaoImpl implements RecordDao {
     ).map(this::toStrippedParsedRecordCollection);
   }
 
-
   @Override
   public Future<List<Record>> getMatchedRecords(List<MatchField> matchFields,
                                                 List<String> matchedRecordIds, TypeConnection typeConnection,
@@ -249,8 +251,8 @@ public class RecordDaoImpl implements RecordDao {
 
       // each criterion gets its own alias, so criteria on the same tag are matched against different index rows
       String alias = "mi_" + aliasIndex++;
-      String aliasMarcId = quote(alias) + "." + quote(MARC_ID);
-      String aliasVersion = quote(alias) + "." + quote(VERSION);
+      String aliasMarcId = column(alias, MARC_ID);
+      String aliasVersion = column(alias, VERSION);
       joins.append(" INNER JOIN ").append(quote(MARC_INDEXERS_PARTITION_PREFIX + matchField.getTag()))
         .append(" AS ").append(quote(alias))
         .append(" ON ").append(RECORD_ID).append(" = ").append(aliasMarcId);
@@ -282,7 +284,6 @@ public class RecordDaoImpl implements RecordDao {
         .toList());
   }
 
-
   /**
    * The condition of a MARC field match on the index rows of the field: the values, the qualifier pattern,
    * the indicators and the subfield code are bound, only the partition and the comparison expression are SQL text.
@@ -301,20 +302,16 @@ public class RecordDaoImpl implements RecordDao {
       getComparisonValue(matchedField.getComparisonPartType(), partition) + " IN (" + placeholders + ")", values);
 
     if (matchedField.getQualifierMatch() != null) {
-      condition = SqlCondition.of(partitionColumn(partition, "value") + " LIKE ?",
+      condition = SqlCondition.of(column(partition, "value") + " LIKE ?",
         getSqlQualifier(matchedField.getQualifierMatch())).and(condition);
     }
     if (!matchedField.isControlField()) {
       condition = condition
-        .and(SqlCondition.of(partitionColumn(partition, "ind1") + " LIKE ?", getSqlInd(matchedField.getInd1())))
-        .and(SqlCondition.of(partitionColumn(partition, "ind2") + " LIKE ?", getSqlInd(matchedField.getInd2())))
-        .and(SqlCondition.of(partitionColumn(partition, "subfield_no") + " = ?", matchedField.getSubfield()));
+        .and(SqlCondition.of(column(partition, "ind1") + " LIKE ?", getSqlInd(matchedField.getInd1())))
+        .and(SqlCondition.of(column(partition, "ind2") + " LIKE ?", getSqlInd(matchedField.getInd2())))
+        .and(SqlCondition.of(column(partition, "subfield_no") + " = ?", matchedField.getSubfield()));
     }
     return condition;
-  }
-
-  private static String partitionColumn(String partition, String column) {
-    return quote(partition) + "." + quote(column);
   }
 
   /*
@@ -330,7 +327,7 @@ public class RecordDaoImpl implements RecordDao {
    * data-import-processing-core normalizes the incoming value and is kept aligned with this.
    */
   private static String getComparisonValue(Filter.ComparisonPartType comparisonPartType, String partition) {
-    String value = partitionColumn(partition, "value");
+    String value = column(partition, "value");
     if (comparisonPartType == null) {
       return value;
     }
@@ -361,14 +358,14 @@ public class RecordDaoImpl implements RecordDao {
     };
   }
 
-
   @Override
   public Future<Integer> countRecords(RecordFilter filter, String tenantId) {
     return RecordDaoUtil.countByCondition(getQueryExecutor(tenantId), filter.toCondition());
   }
 
   @Override
-  public Flowable<Record> streamRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, String tenantId) {
+  public Flowable<Record> streamRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset,
+                                        int limit, String tenantId) {
     Sql sql = Sql.of("SELECT " + allRecordColumns(recordType) + " FROM " + RECORDS
         + joinParsedRecords("LEFT", recordType) + JOIN_RAW_RECORDS + JOIN_ERROR_RECORDS)
       .append(filter.toCondition().and(recordType.getRecordImplicitCondition()).toWhere())
@@ -377,7 +374,6 @@ public class RecordDaoImpl implements RecordDao {
 
     return streamInTransaction(tenantId, sql, 1, row -> toRecord(toRow(row)));
   }
-
 
   private static void parseExpression(Expression expr, List<Expression> expressions) {
     if (expr instanceof BinaryExpression binExpr) {
@@ -444,15 +440,15 @@ public class RecordDaoImpl implements RecordDao {
     StringBuilder joins = new StringBuilder();
     if (parseLeaderResult.isEnabled() && !parseLeaderResult.isIndexedFieldsCriteriaOnly()) {
       joins.append(" INNER JOIN ").append(quote(MARC_INDEXERS_LEADER))
-        .append(" ON ").append(RECORD_ID).append(" = ").append(quote(MARC_INDEXERS_LEADER)).append(".").append(quote(MARC_ID));
+        .append(" ON ").append(RECORD_ID).append(" = ").append(column(MARC_INDEXERS_LEADER, MARC_ID));
     }
     if (parseFieldsResult.isEnabled()) {
-      String marcIndexersMarcId = MARC_INDEXERS + "." + MARC_ID;
-      joins.append(" INNER JOIN ").append(MARC_INDEXERS)
+      String marcIndexersMarcId = column(MARC_INDEXERS, MARC_ID);
+      joins.append(" INNER JOIN ").append(quote(MARC_INDEXERS))
         .append(" ON ").append(RECORD_ID).append(" = ").append(marcIndexersMarcId)
         .append(" INNER JOIN ").append(TRACKING)
         .append(" ON ").append(TRACKING_MARC_ID).append(" = ").append(marcIndexersMarcId)
-        .append(" AND ").append(TRACKING_VERSION).append(" = ").append(MARC_INDEXERS).append(".").append(VERSION);
+        .append(" AND ").append(TRACKING_VERSION).append(" = ").append(column(MARC_INDEXERS, VERSION));
     }
     return joins.toString();
   }
@@ -532,10 +528,10 @@ public class RecordDaoImpl implements RecordDao {
     Set<String> processedFields = new HashSet<>();
     for (MatchField matchField : compositeMatchField.getMatchFields()) {
       if (!matchField.isMatchedByRecordColumn() && processedFields.add(matchField.getTag())) {
-        String partition = quote(MARC_INDEXERS_PARTITION_PREFIX + matchField.getTag());
-        joins.append(" INNER JOIN ").append(partition)
-          .append(" ON ").append(TRACKING_MARC_ID).append(" = ").append(partition).append(".").append(quote(MARC_ID))
-          .append(" AND ").append(TRACKING_VERSION).append(" = ").append(partition).append(".").append(quote(VERSION));
+        String partition = MARC_INDEXERS_PARTITION_PREFIX + matchField.getTag();
+        joins.append(" INNER JOIN ").append(quote(partition))
+          .append(" ON ").append(TRACKING_MARC_ID).append(" = ").append(column(partition, MARC_ID))
+          .append(" AND ").append(TRACKING_VERSION).append(" = ").append(column(partition, VERSION));
       }
     }
     return joins.toString();
@@ -714,8 +710,8 @@ public class RecordDaoImpl implements RecordDao {
             var existingRecordsCollection = new RecordCollection().withRecords(records).withTotalRecords(records.size());
             // the modifier may block, so it must not run on the event loop
             return context.owner().executeBlocking(() -> recordsModifier.apply(existingRecordsCollection), false)
-              .compose(modifiedRecords -> saveModifiedRecords(txQE, records, modifiedRecords, condition, externalIds.size(),
-                recordType));
+              .compose(modifiedRecords -> saveModifiedRecords(txQE, records, modifiedRecords, condition,
+                externalIds.size(), recordType));
           });
       })
       .recover(e -> {
@@ -759,7 +755,6 @@ public class RecordDaoImpl implements RecordDao {
       .append(orderBy.toSql())
       .append(page(offset, limit > 0 ? limit : DEFAULT_LIMIT_FOR_GET_RECORDS));
   }
-
 
   private Future<RecordsBatchResponse> saveModifiedRecords(QueryExecutor txQE, List<Record> oldRecords,
                                                            RecordCollection modifiedRecords, SqlCondition condition,
@@ -819,11 +814,12 @@ public class RecordDaoImpl implements RecordDao {
     // lookup the latest generation by matched id and committed snapshot updated before current snapshot
     String matchedId = qualified(RecordsTable.MATCHED_ID);
     String generation = qualified(RecordsTable.GENERATION);
-    String snapshotStatus = SNAPSHOTS + "." + quote(SnapshotsTable.STATUS);
+    String snapshotStatus = column(SnapshotsTable.TABLE, SnapshotsTable.STATUS);
     String statusType = "?::" + SnapshotsTable.STATUS_TYPE;
-    Sql latestGenerations = Sql.of("SELECT DISTINCT ON (" + matchedId + ") " + matchedId + ", " + RECORD_ID + ", " + generation
+    Sql latestGenerations = Sql.of(
+        "SELECT DISTINCT ON (" + matchedId + ") " + matchedId + ", " + RECORD_ID + ", " + generation
         + " FROM " + RECORDS + " INNER JOIN " + SNAPSHOTS
-        + " ON " + qualified(RecordsTable.SNAPSHOT_ID) + " = " + SNAPSHOTS + "." + quote(SnapshotsTable.ID)
+        + " ON " + qualified(RecordsTable.SNAPSHOT_ID) + " = " + column(SnapshotsTable.TABLE, SnapshotsTable.ID)
         + " WHERE " + matchedId + " = ANY(?) AND " + snapshotStatus
         + " IN (" + statusType + ", " + statusType + ", " + statusType + ")"
         + " ORDER BY " + matchedId + " ASC, " + generation + " DESC",
@@ -839,7 +835,8 @@ public class RecordDaoImpl implements RecordDao {
           ids.add(row.getUUID(RecordsTable.ID));
           matchedGenerations.put(row.getUUID(RecordsTable.MATCHED_ID), row.getInteger(RecordsTable.GENERATION));
         });
-        LOG.info("persistDatabaseRecords:: dbRecords: {}, matchedGenerations: {}", dbRecords.size(), matchedGenerations.size());
+        LOG.info("persistDatabaseRecords:: dbRecords: {}, matchedGenerations: {}",
+          dbRecords.size(), matchedGenerations.size());
 
         // the generation is written to the database only, the records keep theirs
         recordInserts.clear();
@@ -848,7 +845,8 @@ public class RecordDaoImpl implements RecordDao {
             ? matchedGenerations.get(UUID.fromString(dbRecord.getMatchedId()))
             : dbRecord.getGeneration();
           int newGeneration = Objects.nonNull(latestGeneration) ? latestGeneration + 1 : 0;
-          LOG.debug("persistDatabaseRecords:: matchedId: {}, set new generation: {}", dbRecord.getMatchedId(), newGeneration);
+          LOG.debug("persistDatabaseRecords:: matchedId: {}, set new generation: {}",
+            dbRecord.getMatchedId(), newGeneration);
           recordInserts.add(RecordDaoUtil.toInsert(dbRecord, newGeneration));
         });
 
@@ -857,7 +855,8 @@ public class RecordDaoImpl implements RecordDao {
           return Future.<Void>succeededFuture();
         }
         LOG.debug("persistDatabaseRecords:: set ids: {} state to OLD", ids.size());
-        return txQE.execute(Sql.of("UPDATE " + RECORDS + " SET " + quote(RecordsTable.STATE) + " = ?::" + RecordsTable.STATE_TYPE
+        return txQE.execute(Sql.of(
+              "UPDATE " + RECORDS + " SET " + quote(RecordsTable.STATE) + " = ?::" + RecordsTable.STATE_TYPE
               + " WHERE " + quote(RecordsTable.ID) + " = ANY(?)",
             Record.State.OLD.value(), ids.toArray(new UUID[0])))
           .mapEmpty();
@@ -874,12 +873,8 @@ public class RecordDaoImpl implements RecordDao {
       .mapEmpty();
   }
 
-
-
-
-
-  private Future<RecordsBatchResponse> saveRecords(RecordCollection recordCollection, String snapshotId, RecordType recordType,
-                                                   String tenantId) {
+  private Future<RecordsBatchResponse> saveRecords(RecordCollection recordCollection, String snapshotId,
+                                                   RecordType recordType, String tenantId) {
     // the validation failures must be reported as a failed future, like the failures of the database
     return Future.<Void>succeededFuture().compose(v -> {
       Set<UUID> matchedIds = new HashSet<>();
@@ -998,7 +993,8 @@ public class RecordDaoImpl implements RecordDao {
   }
 
   private Future<Void> validateSnapshot(QueryExecutor queryExecutor, UUID snapshotId) {
-    return queryExecutor.execute(Sql.of("SELECT * FROM " + SNAPSHOTS + " WHERE " + quote(SnapshotsTable.ID) + " = ?", snapshotId))
+    return queryExecutor
+      .execute(Sql.of("SELECT * FROM " + SNAPSHOTS + " WHERE " + quote(SnapshotsTable.ID) + " = ?", snapshotId))
       .map(rowSet -> {
         if (rowSet.size() == 0) {
           throw new NotFoundException(format(SNAPSHOT_NOT_FOUND_TEMPLATE, snapshotId));
@@ -1024,7 +1020,8 @@ public class RecordDaoImpl implements RecordDao {
   }
 
   @Override
-  public Future<SourceRecordCollection> getSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, String tenantId) {
+  public Future<SourceRecordCollection> getSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort,
+                                                         int offset, int limit, String tenantId) {
     SqlCondition condition = filter.toCondition().and(recordType.getSourceRecordImplicitCondition());
     return getQueryExecutor(tenantId).execute(countCte(condition)
       .append("SELECT " + recordColumns(recordType) + ", " + quote(COUNT) + " FROM " + RECORDS
@@ -1035,17 +1032,17 @@ public class RecordDaoImpl implements RecordDao {
     ).map(this::toSourceRecordCollection);
   }
 
-
   @Override
-  public Flowable<SourceRecord> streamSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit, String tenantId) {
-    Sql sql = Sql.of("SELECT " + recordColumns(recordType) + " FROM " + RECORDS + joinParsedRecords("INNER", recordType))
+  public Flowable<SourceRecord> streamSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort,
+                                                    int offset, int limit, String tenantId) {
+    Sql sql = Sql.of("SELECT " + recordColumns(recordType)
+        + " FROM " + RECORDS + joinParsedRecords("INNER", recordType))
       .append(filter.toCondition().and(recordType.getSourceRecordImplicitCondition()).toWhere())
       .append(sort.toOrderBy().toSql())
       .append(page(offset, limit));
 
     return streamInTransaction(tenantId, sql, 1, row -> toSourceRecord(toRow(row)));
   }
-
 
   @Override
   public Future<SourceRecordCollection> getSourceRecords(List<String> externalIds, IdType idType, RecordType recordType, Boolean deleted, String tenantId) {
@@ -1059,15 +1056,16 @@ public class RecordDaoImpl implements RecordDao {
     ).map(this::toSourceRecordCollection);
   }
 
-
   @Override
-  public Future<Optional<SourceRecord>> getSourceRecordByExternalId(String externalId, IdType idType, Record.State state, String tenantId) {
+  public Future<Optional<SourceRecord>> getSourceRecordByExternalId(String externalId, IdType idType,
+                                                                    Record.State state, String tenantId) {
     SqlCondition condition = buildConditionBasedOnState(externalId, idType, state);
     return getSourceRecordByCondition(condition, tenantId);
   }
 
   @Override
-  public Future<Optional<SourceRecord>> getSourceRecordByExternalId(QueryExecutor queryExecutor, String externalId, IdType idType, Record.State state) {
+  public Future<Optional<SourceRecord>> getSourceRecordByExternalId(QueryExecutor queryExecutor, String externalId,
+                                                                    IdType idType, Record.State state) {
     SqlCondition condition = buildConditionBasedOnState(externalId, idType, state);
     return getSourceRecordByCondition(queryExecutor, condition);
   }
@@ -1079,7 +1077,8 @@ public class RecordDaoImpl implements RecordDao {
   }
 
   @Override
-  public Future<Optional<SourceRecord>> getSourceRecordByCondition(QueryExecutor queryExecutor, SqlCondition condition) {
+  public Future<Optional<SourceRecord>> getSourceRecordByCondition(QueryExecutor queryExecutor,
+                                                                   SqlCondition condition) {
     return RecordDaoUtil.findByCondition(queryExecutor, condition)
       .compose(optionalRecord -> {
         if (optionalRecord.isEmpty()) {
@@ -1095,12 +1094,15 @@ public class RecordDaoImpl implements RecordDao {
 
   @Override
   public Future<Integer> calculateGeneration(QueryExecutor queryExecutor, Record record) {
-    String snapshotId = SNAPSHOTS + "." + quote(SnapshotsTable.ID);
-    return queryExecutor.execute(Sql.of("SELECT MAX(" + qualified(RecordsTable.GENERATION) + ") AS " + quote(RecordsTable.GENERATION)
-          + " FROM " + RECORDS + " INNER JOIN " + SNAPSHOTS + " ON " + qualified(RecordsTable.SNAPSHOT_ID) + " = " + snapshotId
+    String snapshotIdColumn = column(SnapshotsTable.TABLE, SnapshotsTable.ID);
+    return queryExecutor.execute(Sql.of(
+        "SELECT MAX(" + qualified(RecordsTable.GENERATION) + ") AS " + quote(RecordsTable.GENERATION)
+          + " FROM " + RECORDS + " INNER JOIN " + SNAPSHOTS
+          + " ON " + qualified(RecordsTable.SNAPSHOT_ID) + " = " + snapshotIdColumn
           + " WHERE " + qualified(RecordsTable.MATCHED_ID) + " = ?"
-          + " AND " + SNAPSHOTS + "." + quote(SnapshotsTable.UPDATED_DATE) + " < (SELECT "
-          + SNAPSHOTS + "." + quote(SnapshotsTable.PROCESSING_STARTED_DATE) + " FROM " + SNAPSHOTS + " WHERE " + snapshotId + " = ?)",
+          + " AND " + column(SnapshotsTable.TABLE, SnapshotsTable.UPDATED_DATE)
+          + " < (SELECT " + column(SnapshotsTable.TABLE, SnapshotsTable.PROCESSING_STARTED_DATE)
+          + " FROM " + SNAPSHOTS + " WHERE " + snapshotIdColumn + " = ?)",
         UUID.fromString(record.getMatchedId()), UUID.fromString(record.getSnapshotId())))
       .map(rowSet -> {
         Integer generation = rowSet.iterator().next().getInteger(RecordsTable.GENERATION);
@@ -1342,7 +1344,7 @@ public class RecordDaoImpl implements RecordDao {
     return getQueryExecutor(tenantId).transaction(queryExecutor -> getRecordByExternalId(queryExecutor, externalId, idType)
       .compose(optionalRecord -> optionalRecord.map(aRecord -> queryExecutor
         .execute(Sql.of("DELETE FROM " + quote(MARC_RECORDS_TABLE) + " USING " + RECORDS
-          + " WHERE " + quote(MARC_RECORDS_TABLE) + "." + quote(ParsedRecordsTable.ID) + " = " + RECORD_ID
+          + " WHERE " + column(MARC_RECORDS_TABLE, ParsedRecordsTable.ID) + " = " + RECORD_ID
           + " AND " + qualified(RecordsTable.EXTERNAL_ID) + " = ?", externalUuid))
         .compose(rowSet -> queryExecutor.execute(Sql.of("DELETE FROM " + RECORDS
               + " WHERE " + quote(RecordsTable.EXTERNAL_ID) + " = ?", externalUuid))
@@ -1426,7 +1428,8 @@ public class RecordDaoImpl implements RecordDao {
 
   private Future<Void> updateMarcAuthorityRecordsStateAsDeleted(String matchedId, String tenantId) {
     RecordFilter filter = RecordFilter.all().withRecordId(matchedId);
-    return getQueryExecutor(tenantId).transaction(queryExecutor -> getRecords(filter, RecordType.MARC_AUTHORITY, RecordSort.unsorted(), 0, RECORDS_LIMIT, tenantId)
+    return getQueryExecutor(tenantId).transaction(queryExecutor -> getRecords(filter, RecordType.MARC_AUTHORITY,
+        RecordSort.unsorted(), 0, RECORDS_LIMIT, tenantId)
       .compose(recordCollection -> {
         List<Future<Record>> futures = recordCollection.getRecords().stream()
           .map(recordToUpdate -> updateMarcAuthorityRecordWithDeletedState(queryExecutor, ensureRecordForeignKeys(recordToUpdate)))
@@ -1460,7 +1463,7 @@ public class RecordDaoImpl implements RecordDao {
   }
 
   private static String parsedRecordColumn(RecordType recordType, String column) {
-    return quote(recordType.getTableName()) + "." + quote(column);
+    return column(recordType.getTableName(), column);
   }
 
   /**
@@ -1484,9 +1487,9 @@ public class RecordDaoImpl implements RecordDao {
   private static String allRecordColumns(RecordType recordType) {
     return RECORD_COLUMNS
       + ", " + parsedRecordColumn(recordType, ParsedRecordsTable.CONTENT) + " AS " + PARSED_RECORD_CONTENT
-      + ", " + RAW_RECORDS + "." + quote(RawRecordsTable.CONTENT) + " AS " + RAW_RECORD_CONTENT
-      + ", " + ERROR_RECORDS + "." + quote(ErrorRecordsTable.CONTENT) + " AS " + ERROR_RECORD_CONTENT
-      + ", " + ERROR_RECORDS + "." + quote(ErrorRecordsTable.DESCRIPTION);
+      + ", " + column(RawRecordsTable.TABLE, RawRecordsTable.CONTENT) + " AS " + RAW_RECORD_CONTENT
+      + ", " + column(ErrorRecordsTable.TABLE, ErrorRecordsTable.CONTENT) + " AS " + ERROR_RECORD_CONTENT
+      + ", " + column(ErrorRecordsTable.TABLE, ErrorRecordsTable.DESCRIPTION);
   }
 
   /**
@@ -1528,8 +1531,8 @@ public class RecordDaoImpl implements RecordDao {
           .andThen(Flowable.error(error))));
   }
 
-  private Flowable<StreamContext> createStreamContext(SqlConnection conn, Transaction tx, PreparedStatement stmt, int fetchSize,
-                                                      io.vertx.sqlclient.Tuple params) {
+  private Flowable<StreamContext> createStreamContext(SqlConnection conn, Transaction tx, PreparedStatement stmt,
+                                                      int fetchSize, io.vertx.sqlclient.Tuple params) {
     try {
       return Flowable.just(new StreamContext(conn, tx, stmt,
         stmt.createStream(fetchSize, io.vertx.reactivex.sqlclient.Tuple.newInstance(params))));
@@ -1694,7 +1697,8 @@ public class RecordDaoImpl implements RecordDao {
   }
 
   private Future<RecordCollection> getRecordsByIds(RecordCollection recordCollection, String tenantId) {
-    RecordFilter filter = RecordFilter.all().withIds(recordCollection.getRecords().stream().map(Record::getId).toList());
+    List<String> ids = recordCollection.getRecords().stream().map(Record::getId).toList();
+    RecordFilter filter = RecordFilter.all().withIds(ids);
     var recordType = ParsedRecordDaoUtil.toRecordType(recordCollection.getRecords().getFirst());
     return getRecords(filter, recordType, RecordSort.unsorted(), 0, recordCollection.getTotalRecords(), tenantId);
   }
@@ -1736,11 +1740,6 @@ public class RecordDaoImpl implements RecordDao {
       throw new BadRequestException("Each parsed record should contain an id");
     }
   }
-
-
-
-
-
 
   private RecordCollection toRecordCollection(RowSet<Row> rowSet) {
     RecordCollection recordCollection = new RecordCollection().withTotalRecords(0);

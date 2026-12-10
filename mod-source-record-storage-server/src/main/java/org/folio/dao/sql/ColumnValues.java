@@ -1,6 +1,7 @@
 package org.folio.dao.sql;
 
 import static java.util.stream.Collectors.joining;
+import static org.folio.dao.sql.Sql.quote;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -113,7 +114,6 @@ public final class ColumnValues {
       .append(Sql.join(", ", assignments));
   }
 
-
   /**
    * @return {@code UPDATE table SET column = ?, ... WHERE condition}
    */
@@ -125,14 +125,6 @@ public final class ColumnValues {
   }
 
   private String columnList() {
-    return values.keySet().stream().map(ColumnValues::quote).collect(joining(", "));
-  }
-
-  /**
-   * Quotes an identifier, so that column names such as {@code order} are not read as keywords;
-   * a double quote in it is doubled.
-   */
-  public static String quote(String identifier) {
-    return '"' + identifier.replace("\"", "\"\"") + '"';
+    return values.keySet().stream().map(Sql::quote).collect(joining(", "));
   }
 }

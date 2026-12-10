@@ -80,7 +80,6 @@ public abstract class AbstractPostProcessingEventHandler implements EventHandler
   private final RecordService recordService;
   private final SnapshotService snapshotService;
 
-
   protected AbstractPostProcessingEventHandler(RecordService recordService, SnapshotService snapshotService, KafkaConfig kafkaConfig,
                                                MappingParametersSnapshotCache mappingParamsCache) {
     this.recordService = recordService;

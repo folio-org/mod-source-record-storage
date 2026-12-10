@@ -3,7 +3,6 @@ package org.folio.dao.util;
 import static java.lang.String.format;
 import static java.util.stream.Collectors.joining;
 import static org.folio.dao.table.SnapshotsTable.COLUMNS;
-import static org.folio.dao.table.SnapshotsTable.COLUMN_SET;
 import static org.folio.dao.table.SnapshotsTable.CREATED_BY_USER_ID;
 import static org.folio.dao.table.SnapshotsTable.CREATED_DATE;
 import static org.folio.dao.table.SnapshotsTable.ID;
@@ -123,7 +122,7 @@ public final class SnapshotDaoUtil {
     List<Sql> rows = snapshots.stream()
       .map(snapshot -> toColumnValues(setProcessingStartedDate(snapshot), true).toValuesRow())
       .toList();
-    String columns = COLUMNS.stream().map(ColumnValues::quote).collect(joining(", "));
+    String columns = COLUMNS.stream().map(Sql::quote).collect(joining(", "));
     return queryExecutor.execute(Sql.of("INSERT INTO " + TABLE + " (" + columns + ") VALUES ")
         .append(Sql.join(", ", rows))
         .append(" RETURNING *"))
@@ -218,21 +217,6 @@ public final class SnapshotDaoUtil {
       }
     }
     return SqlCondition.none();
-  }
-
-  /**
-   * Convert {@link List} of {@link String} to {@link OrderBy}
-   *
-   * Relies on strong convention between dto property name and database column name.
-   * Property name being lower camel case and column name being lower snake case of the property name.
-   *
-   * @param orderBy   list of order strings i.e. 'order,ASC' or 'state'
-   * @param forOffset flag to ensure an order is applied
-   * @return order
-   * @throws BadRequestException when a property is not a snapshot column, or a direction is unknown
-   */
-  public static OrderBy toSnapshotOrderBy(List<String> orderBy, boolean forOffset) {
-    return OrderBy.parse(orderBy, COLUMN_SET, forOffset, ID);
   }
 
   /**

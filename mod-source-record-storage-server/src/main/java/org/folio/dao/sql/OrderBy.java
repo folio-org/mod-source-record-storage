@@ -3,7 +3,8 @@ package org.folio.dao.sql;
 import static com.google.common.base.CaseFormat.LOWER_CAMEL;
 import static com.google.common.base.CaseFormat.LOWER_UNDERSCORE;
 import static java.lang.String.format;
-import static org.folio.dao.sql.ColumnValues.quote;
+import static org.folio.dao.sql.Sql.column;
+import static org.folio.dao.sql.Sql.quote;
 
 import java.util.Arrays;
 import java.util.List;
@@ -69,7 +70,6 @@ public final class OrderBy {
       .toList());
   }
 
-
   public boolean isNone() {
     return terms.isEmpty();
   }
@@ -101,6 +101,6 @@ public final class OrderBy {
   }
 
   private static String qualify(String table, String column) {
-    return table == null ? quote(column) : quote(table) + "." + quote(column);
+    return table == null ? quote(column) : column(table, column);
   }
 }

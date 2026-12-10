@@ -22,7 +22,8 @@ public class AdvisoryLockUtil {
    * if the lock by specified keys is already obtained by another transaction.
    */
   public static Future<Boolean> acquireLock(QueryExecutor queryExecutor, int key1, int key2) {
-    return queryExecutor.execute(Sql.of("SELECT " + GET_LOCK_FUNCTION + "(?, ?)", key1, key2)).map(rowSet -> rowSet.iterator().next().getBoolean(0));
+    return queryExecutor.execute(Sql.of("SELECT " + GET_LOCK_FUNCTION + "(?, ?)", key1, key2))
+      .map(rowSet -> rowSet.iterator().next().getBoolean(0));
   }
 
 }

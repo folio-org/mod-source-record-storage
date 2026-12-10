@@ -1,9 +1,8 @@
 package org.folio.dao;
 
-import static org.folio.dao.util.RecordDaoUtil.toRecordOrderBy;
-
 import java.util.List;
 import org.folio.dao.sql.OrderBy;
+import org.folio.dao.table.RecordsTable;
 
 /**
  * Immutable sort order of the records to search for, used by the services and the REST layer
@@ -36,7 +35,8 @@ public final class RecordSort {
    * @throws javax.ws.rs.BadRequestException when a property or a direction is unknown
    */
   public static RecordSort parse(List<String> orderBy, boolean forOffset) {
-    return new RecordSort(toRecordOrderBy(orderBy, forOffset));
+    return new RecordSort(
+      OrderBy.parse(orderBy, RecordsTable.COLUMN_SET, forOffset, RecordsTable.ID, RecordsTable.TABLE));
   }
 
   OrderBy toOrderBy() {

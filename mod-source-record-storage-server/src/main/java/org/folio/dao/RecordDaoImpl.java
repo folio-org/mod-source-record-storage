@@ -1156,29 +1156,27 @@ public class RecordDaoImpl implements RecordDao {
     var tenantId = okapiHeaders.get(XOkapiHeaders.TENANT);
     logRecordCollection("updateParsedRecords:: Updating", recordCollection, tenantId);
 
-    List<Record> recordsUpdated = new ArrayList<>();
     validateRecords(recordCollection.getRecords());
 
     return getRecordsByIds(recordCollection, tenantId)
-      .compose(oldRecords -> updateParsedRecordsInBatch(recordCollection, tenantId, recordsUpdated)
-        .onSuccess(response -> {
-            Map<String, Record> recordIdToOldRecord = oldRecords.getRecords().stream()
-              .collect(Collectors.toMap(
-                Record::getId,
-                aRecord -> aRecord
-              ));
-
-            recordsUpdated.forEach(updated -> {
-              if (recordIdToOldRecord.containsKey(updated.getId())) {
-                recordDomainEventPublisher.publishRecordUpdated(recordIdToOldRecord.get(updated.getId()), updated, okapiHeaders);
-              }
-            });
-          }
-        ));
+      .compose(oldRecords -> updateParsedRecordsInBatch(recordCollection, tenantId)
+        .map(update -> {
+          Map<String, Record> recordIdToOldRecord = oldRecords.getRecords().stream()
+            .collect(Collectors.toMap(Record::getId, Function.identity()));
+          update.updated().forEach(updated -> {
+            var oldRecord = recordIdToOldRecord.get(updated.getId());
+            if (oldRecord != null) {
+              recordDomainEventPublisher.publishRecordUpdated(oldRecord, updated, okapiHeaders);
+            }
+          });
+          return new ParsedRecordsBatchResponse()
+            .withErrorMessages(update.errorMessages())
+            .withParsedRecords(update.updated().stream().map(Record::getParsedRecord).toList())
+            .withTotalRecords(update.updated().size());
+        }));
   }
 
-  private Future<ParsedRecordsBatchResponse> updateParsedRecordsInBatch(RecordCollection recordCollection,
-                                                                        String tenantId, List<Record> recordsUpdated) {
+  private Future<ParsedRecordsUpdate> updateParsedRecordsInBatch(RecordCollection recordCollection, String tenantId) {
     // the statements and the validation errors, prepared once for every attempt of the transaction
     List<Record> records = new ArrayList<>();
     List<Sql> recordUpdates = new ArrayList<>();
@@ -1216,13 +1214,6 @@ public class RecordDaoImpl implements RecordDao {
             return new ParsedRecordsUpdate(updated, errorMessages);
           });
       }))
-      .map(update -> {
-        recordsUpdated.addAll(update.updated());
-        return new ParsedRecordsBatchResponse()
-          .withErrorMessages(update.errorMessages())
-          .withParsedRecords(update.updated().stream().map(Record::getParsedRecord).toList())
-          .withTotalRecords(update.updated().size());
-      })
       .onSuccess(v -> LOG.debug("updateParsedRecords:: Parsed records update was successful"))
       .onFailure(e -> LOG.warn("updateParsedRecords:: Error during update of parsed records", e));
   }

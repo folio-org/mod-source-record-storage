@@ -107,7 +107,7 @@ public final class RecordFilter {
   }
 
   /**
-   * Wraps a jOOQ condition: for the DAO layer only, the services use the typed {@code with*} methods.
+   * Wraps an SQL condition: for the DAO layer only, the services use the typed {@code with*} methods.
    */
   static RecordFilter of(SqlCondition condition) {
     return new RecordFilter(condition);

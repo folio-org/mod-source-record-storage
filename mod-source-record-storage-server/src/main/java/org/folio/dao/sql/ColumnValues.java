@@ -29,8 +29,7 @@ public final class ColumnValues {
   }
 
   /**
-   * @return values where a column set to null is left out, so that it is not overwritten, like jOOQ's
-   *   {@code set(record)}, which writes only the fields that were set
+   * @return values where a column set to null is left out, so that it is not overwritten
    */
   public static ColumnValues skippingNulls() {
     return new ColumnValues(true);
@@ -99,8 +98,8 @@ public final class ColumnValues {
 
   /**
    * @return {@code INSERT ... ON CONFLICT (key) DO UPDATE SET column = ?, ...} for every set column but the key,
-   *   with the same values as the insert, like jOOQ's {@code onDuplicateKeyUpdate().set(record)}; when the key is
-   *   the only one, it is set to itself, so that {@code RETURNING} still returns the row.
+   *   with the same values as the insert; when the key is the only one, it is set to itself, so that
+   *   {@code RETURNING} still returns the row.
    *   Not {@code EXCLUDED.column}: that is the row after the BEFORE INSERT triggers, which set the created date
    *   of records and snapshots to now, so an update would overwrite the created date
    */

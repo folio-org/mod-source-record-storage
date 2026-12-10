@@ -39,9 +39,7 @@
     <staedi.version>1.26.7</staedi.version>
     <jsqlparser.version>5.4</jsqlparser.version>
     <caffeine.version>3.3.1</caffeine.version>
-    <jooq.version>3.21.10</jooq.version>
     <postgres.version>42.7.15</postgres.version>
-    <postgres.image>postgres:16-alpine</postgres.image>
     <lombok.version>1.18.48</lombok.version>
 
     <junit.version>6.1.3</junit.version>
@@ -63,9 +61,6 @@
     <copy-rename-maven-plugin.version>1.0.1</copy-rename-maven-plugin.version>
     <maven-failsafe-plugin.version>3.6.1</maven-failsafe-plugin.version>
     <build-helper-maven-plugin.version>3.9.0</build-helper-maven-plugin.version>
-    <docker-maven-plugin.version>0.49.0</docker-maven-plugin.version>
-    <liquibase-maven-plugin.version>5.0.4</liquibase-maven-plugin.version>
-    <maven-core.version>3.10.2</maven-core.version>
     <aspectj-maven-plugin.version>1.14.1</aspectj-maven-plugin.version>
     <properties-maven-plugin.version>1.4.0</properties-maven-plugin.version>
     <maven-shade-plugin.version>3.6.2</maven-shade-plugin.version>

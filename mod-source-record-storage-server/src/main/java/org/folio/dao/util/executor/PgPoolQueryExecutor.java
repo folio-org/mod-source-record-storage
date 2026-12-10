@@ -14,12 +14,6 @@ import io.vertx.sqlclient.Tuple;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.folio.dao.sql.Sql;
-import org.jooq.DSLContext;
-import org.jooq.Query;
-import org.jooq.SQLDialect;
-import org.jooq.conf.ParamType;
-import org.jooq.conf.Settings;
-import org.jooq.impl.DSL;
 
 import java.nio.channels.ClosedChannelException;
 import java.util.List;
@@ -38,12 +32,6 @@ public class PgPoolQueryExecutor implements QueryExecutor {
 
   private static final Logger LOGGER = LogManager.getLogger();
 
-  private static final DSLContext dslContext = DSL.using(SQLDialect.POSTGRES, new Settings()
-    .withParamType(ParamType.NAMED)
-    .withRenderNamedParamPrefix("$"));
-
-  private static final DSLContext INDEXED_DSL_CONTEXT = DSL.using(SQLDialect.POSTGRES);
-
   private final Pool pool;
   private final int numRetries;
   private final long retryDelay;
@@ -52,13 +40,6 @@ public class PgPoolQueryExecutor implements QueryExecutor {
     this.pool = pool;
     this.numRetries = numRetries;
     this.retryDelay = retryDelay;
-  }
-
-  @Override
-  public Future<RowSet<Row>> execute(Function<DSLContext, Query> queryFunction) {
-    Query query = queryFunction.apply(dslContext);
-    return pool.preparedQuery(query.getSQL())
-      .execute(Tuple.from(query.getBindValues()));
   }
 
   @Override
@@ -72,11 +53,6 @@ public class PgPoolQueryExecutor implements QueryExecutor {
     return pool.preparedQuery(sql).executeBatch(batch);
   }
 
-  @Override
-  public Future<int[]> executeBatch(List<Function<DSLContext, Query>> queryFunctions) {
-    return executeAll(toStatements(queryFunctions));
-  }
-
   /**
    * Executes the specified {@code action} within a transaction.
    *
@@ -88,16 +64,6 @@ public class PgPoolQueryExecutor implements QueryExecutor {
     return retryOf(
       () -> pool.withTransaction(connection -> action.apply(new TransactionBoundQueryExecutor(connection))),
       numRetries);
-  }
-
-  /**
-   * Renders jOOQ queries as {@link Sql} with {@code ?} placeholders, for {@link #executeAll(List)}.
-   */
-  private static List<Sql> toStatements(List<Function<DSLContext, Query>> queryFunctions) {
-    return queryFunctions.stream()
-      .map(queryFunction -> queryFunction.apply(INDEXED_DSL_CONTEXT))
-      .map(query -> Sql.of(query.getSQL(), query.getBindValues()))
-      .toList();
   }
 
   /**
@@ -154,14 +120,6 @@ public class PgPoolQueryExecutor implements QueryExecutor {
 
     @Override
     @SuppressWarnings("resource")
-    public Future<RowSet<Row>> execute(Function<DSLContext, Query> queryFunction) {
-      Query query = queryFunction.apply(dslContext);
-      return connection.preparedQuery(query.getSQL())
-        .execute(Tuple.from(query.getBindValues()));
-    }
-
-    @Override
-    @SuppressWarnings("resource")
     public Future<RowSet<Row>> execute(Sql sql) {
       return connection.preparedQuery(sql.toPostgres()).execute(sql.toTuple());
     }
@@ -170,11 +128,6 @@ public class PgPoolQueryExecutor implements QueryExecutor {
     @SuppressWarnings("resource")
     public Future<RowSet<Row>> executeBatch(String sql, List<Tuple> batch) {
       return connection.preparedQuery(sql).executeBatch(batch);
-    }
-
-    @Override
-    public Future<int[]> executeBatch(List<Function<DSLContext, Query>> queryFunctions) {
-      return executeAll(toStatements(queryFunctions));
     }
 
   }

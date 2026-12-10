@@ -23,7 +23,7 @@ Provides PostgreSQL based storage to complement the data import module. Written 
 
 ## Compiling
 
-> Compiling does not need [Docker](https://www.docker.com/): the [jOOQ](https://www.jooq.org/) classes are checked in, see [jOOQ](#jooq).
+> Compiling does not need [Docker](https://www.docker.com/).
 The tests need Docker, they start PostgreSQL and Kafka with [Testcontainers](https://testcontainers.com/).
 
 ```
@@ -212,21 +212,16 @@ The database has recently been redesigned to use standard relational table desig
 
 <img src="er-diagram.png" alt="Source Record Storage ER Diagram" style="display:block; float:none; margin-left:auto; margin-right:auto;" />
 
-## [jOOQ](https://www.jooq.org/)
+## SQL
 
-During the redesign we opted to use jOOQ for type safe fluent SQL building. jOOQ renders the SQL, which is executed with the reactive Vert.x PostgreSQL client.
+The queries are plain SQL, executed with the reactive Vert.x PostgreSQL client. They are built from small fragments in
+the `org.folio.dao.sql` package: `Sql` (SQL text with `?` placeholders and the values to bind), `SqlCondition`,
+`OrderBy` and `ColumnValues` (INSERT, upsert and UPDATE statements). Table and column names are constants in the
+`org.folio.dao.table` package.
 
-The jOOQ type safe tables, records and enums (package `org.folio.rest.jooq`) are generated from the database schema and checked in to `mod-source-record-storage-server/src/main/jooq`. They are not generated during the regular build.
-
-After a Liquibase change to the tables, regenerate them and commit the result. This needs Docker:
-
-```
-   mvn -pl mod-source-record-storage-server -Pjooq-codegen compile
-```
-
-The `jooq-codegen` profile starts a temporary PostgreSQL container with [docker-maven-plugin](https://dmp.fabric8.io/), applies the Liquibase changelog with `liquibase-maven-plugin`, runs `jooq-codegen-maven` against that database and then removes the container.
-
-> jOOQ affords plain SQL strings, but it is not recommended. Use of type safe Java abstraction including variable binding eliminates SQL injection vulnerabilities.
+> Every value is bound, never concatenated into the SQL text: only trusted names, such as the table and column
+> constants, are. `OrderBy` accepts only the columns of the table, so that the `orderBy` query parameter cannot
+> inject SQL.
 
 ## REST Client for mod-source-record-storage
 

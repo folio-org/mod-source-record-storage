@@ -410,9 +410,9 @@ public final class RecordDaoUtil {
    * The column values of a record.
    *
    * @param allColumns true: every column, null when the record has no value for it;
-   *                   false: the columns that jOOQ's {@code set(record)} wrote, so that the others are not
-   *                   overwritten: the order, generation and leader record status always, the others only when
-   *                   the record has a value for them
+   *                   false: only the columns the record sets, so that the others are not overwritten:
+   *                   the order, generation and leader record status always, the others only when the record
+   *                   has a value for them
    */
   private static ColumnValues toColumnValues(Record record, boolean allColumns, Integer generation) {
     var recordType = record.getRecordType();

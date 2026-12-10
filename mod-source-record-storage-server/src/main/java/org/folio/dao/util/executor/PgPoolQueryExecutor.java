@@ -5,6 +5,7 @@ import io.vertx.core.Future;
 import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
 import io.vertx.core.VertxException;
+import io.vertx.pgclient.PgException;
 import io.vertx.sqlclient.DatabaseException;
 import io.vertx.sqlclient.Pool;
 import io.vertx.sqlclient.Row;
@@ -17,20 +18,24 @@ import org.folio.dao.sql.Sql;
 
 import java.nio.channels.ClosedChannelException;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
  * A query executor that uses {@link Pool} connection pool to execute queries.
- * The executor provides built-in retry functionality for transactional operations
- * based on a configurable number of retries ({@link #numRetries}) and delay ({@link #retryDelay}),
- * specifically for exceptions like {@link VertxException}, {@link ClosedChannelException}.
- * Errors reported by the database itself ({@link DatabaseException}) are not retried:
- * they are caused by the query or the data, and fail again on every attempt.
+ * The executor runs a failed transaction again, up to a configurable number of retries ({@link #numRetries})
+ * after a delay ({@link #retryDelay}), when the failure is a deadlock, a serialization failure, or a failure
+ * of the connection before COMMIT, see {@link #isRetryable(Throwable, boolean)}.
  */
 public class PgPoolQueryExecutor implements QueryExecutor {
 
   private static final Logger LOGGER = LogManager.getLogger();
+  /**
+   * SQLSTATEs of the conflicts between transactions: deadlock_detected and serialization_failure.
+   */
+  private static final Set<String> CONFLICT_SQL_STATES = Set.of("40P01", "40001");
 
   private final Pool pool;
   private final int numRetries;
@@ -54,57 +59,62 @@ public class PgPoolQueryExecutor implements QueryExecutor {
   }
 
   /**
-   * Executes the specified {@code action} within a transaction.
+   * Executes the specified {@code action} within a transaction, and runs the transaction again when it fails
+   * with an error that a new attempt may not have, see {@link #isRetryable(Throwable, boolean)}.
    *
    * @param action the action to execute within the transaction
    * @param <R>    the type of the result of the action
    * @return {@link Future} with the result of the transaction execution
    */
   public <R> Future<R> transaction(Function<QueryExecutor, Future<R>> action) {
-    return retryOf(
-      () -> pool.withTransaction(connection -> action.apply(new TransactionBoundQueryExecutor(connection))),
-      numRetries);
+    return transaction(action, numRetries);
+  }
+
+  private <R> Future<R> transaction(Function<QueryExecutor, Future<R>> action, int retriesLeft) {
+    var actionCompleted = new AtomicBoolean();
+    return pool.<R>withTransaction(connection -> action.apply(new TransactionBoundQueryExecutor(connection))
+        .onSuccess(result -> actionCompleted.set(true)))
+      .recover(err -> retriesLeft > 0 && isRetryable(err, actionCompleted.get())
+        ? retryLater(() -> transaction(action, retriesLeft - 1), err)
+        : Future.failedFuture(err));
   }
 
   /**
-   * Helper method for retrying operations. Introduces
-   * a delay and recursively retries in case of specific exceptions.
-   *
-   * @param supplier the operation to retry
-   * @param times    the number of times to retry
-   * @return the result of the operation
+   * Runs the retry after {@link #retryDelay}, or at once when there is no Vert.x context to set a timer on.
    */
-  @SuppressWarnings("squid:S5738")
-  private <U> Future<U> retryOf(Supplier<Future<U>> supplier, int times) {
-    if (times <= 0) {
-      return supplier.get();
+  private <R> Future<R> retryLater(Supplier<Future<R>> retry, Throwable err) {
+    Context currentContext = Vertx.currentContext();
+    if (currentContext == null) {
+      LOGGER.error("Execution error during proxied call. Retrying...", err);
+      return retry.get();
     }
-
-    return supplier.get().recover(err -> {
-      if (isRetryable(err)) {
-
-        Promise<U> promise = Promise.promise();
-        Context currentContext = Vertx.currentContext();
-        if (currentContext == null) { // don't introduce a delay
-          LOGGER.error("Execution error during proxied call. Retrying...", err);
-          return retryOf(supplier, times - 1);
-        } else {
-          Vertx vertx = currentContext.owner();
-          LOGGER.error("Execution error during proxied call. Retry in {}ms...", retryDelay, err);
-          vertx.setTimer(retryDelay, timerId ->  // Introduce a delay
-            retryOf(supplier, times - 1).onComplete(promise) // Recursively call retryOf and pass on the result
-          );
-          return promise.future();
-        }
-      }
-
-      return Future.failedFuture(err);
-    });
+    LOGGER.error("Execution error during proxied call. Retry in {}ms...", retryDelay, err);
+    Promise<R> promise = Promise.promise();
+    currentContext.owner().setTimer(retryDelay, timerId -> retry.get().onComplete(promise));
+    return promise.future();
   }
 
-  private static boolean isRetryable(Throwable err) {
-    return (err instanceof VertxException && !(err instanceof DatabaseException))
-      || err instanceof ClosedChannelException;
+  /**
+   * Whether a failed transaction is run again:
+   * <ul>
+   *   <li>an error of the database is retried only when the database rolled the transaction back for a conflict
+   *   with another one, a deadlock or a serialization failure, which a new attempt may not have; other errors of
+   *   the database are caused by the query or the data, and fail again on every attempt;</li>
+   *   <li>a failure of the connection is retried, unless the action of the transaction had completed: the
+   *   connection then failed during COMMIT, and the transaction may have been committed, so it is not run
+   *   again.</li>
+   * </ul>
+   *
+   * @param actionCompleted whether the action of the transaction completed before the error
+   */
+  static boolean isRetryable(Throwable err, boolean actionCompleted) {
+    if (err instanceof DatabaseException) {
+      return err instanceof PgException pgException && CONFLICT_SQL_STATES.contains(pgException.getSqlState());
+    }
+    if (actionCompleted) {
+      return false;
+    }
+    return err instanceof VertxException || err instanceof ClosedChannelException;
   }
 
   /**

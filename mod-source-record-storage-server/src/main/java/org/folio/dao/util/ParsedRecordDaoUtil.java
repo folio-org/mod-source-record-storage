@@ -1,7 +1,6 @@
 package org.folio.dao.util;
 
 import static java.lang.String.format;
-import static org.folio.dao.sql.SqlValues.uuidOrNull;
 
 import java.util.Objects;
 import java.util.Optional;
@@ -116,17 +115,12 @@ public final class ParsedRecordDaoUtil {
    * a parsed record with its id exists. The SQL is the same for every parsed record of the type,
    * so a list of them can be sent as one batch.
    *
-   * @param recordType   record type, which selects the table
-   * @param parsedRecord parsed record
-   * @param content      parsed record content as JSON text, see {@link #contentAsJson(Object)}
+   * @param recordType record type, which selects the table
+   * @param id         parsed record id
+   * @param content    parsed record content as JSON text, see {@link #contentAsJson(Object)}
    * @return upsert statement
    */
-  public static Sql toUpsert(RecordType recordType, ParsedRecord parsedRecord, String content) {
-    UUID id = uuidOrNull(parsedRecord.getId());
-    return toUpsert(recordType, id, content);
-  }
-
-  private static Sql toUpsert(RecordType recordType, UUID id, String content) {
+  public static Sql toUpsert(RecordType recordType, UUID id, String content) {
     return ColumnValues.withNulls()
       .set(ID, id)
       .set(CONTENT, content, JSON_TEXT)

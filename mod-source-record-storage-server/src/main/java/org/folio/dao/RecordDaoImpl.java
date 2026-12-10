@@ -960,7 +960,8 @@ public class RecordDaoImpl implements RecordDao {
         if (Objects.nonNull(record.getParsedRecord())) {
           try {
             String content = validateParsedRecord(recordType, record);
-            dbParsedRecords.add(ParsedRecordDaoUtil.toUpsert(recordType, record.getParsedRecord(), content));
+            UUID parsedRecordId = uuidOrNull(record.getParsedRecord().getId());
+            dbParsedRecords.add(ParsedRecordDaoUtil.toUpsert(recordType, parsedRecordId, content));
           } catch (Exception e) {
             // create error record and remove from record
             Object content = Optional.ofNullable(record.getParsedRecord())

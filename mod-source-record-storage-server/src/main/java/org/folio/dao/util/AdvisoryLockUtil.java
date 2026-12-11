@@ -1,11 +1,8 @@
 package org.folio.dao.util;
 
 import io.vertx.core.Future;
+import org.folio.dao.sql.Sql;
 import org.folio.dao.util.executor.QueryExecutor;
-import org.jooq.impl.DSL;
-import org.jooq.impl.SQLDataType;
-
-import static org.jooq.impl.DSL.val;
 
 public class AdvisoryLockUtil {
 
@@ -25,9 +22,8 @@ public class AdvisoryLockUtil {
    * if the lock by specified keys is already obtained by another transaction.
    */
   public static Future<Boolean> acquireLock(QueryExecutor queryExecutor, int key1, int key2) {
-    return queryExecutor.execute(dsl -> dsl.select(DSL.field("{0}", Boolean.class,
-      DSL.function(GET_LOCK_FUNCTION, SQLDataType.BOOLEAN, val(key1), val(key2))))
-    ).map(rowSet -> rowSet.iterator().next().getBoolean(0));
+    return queryExecutor.execute(Sql.of("SELECT " + GET_LOCK_FUNCTION + "(?, ?)", key1, key2))
+      .map(rowSet -> rowSet.iterator().next().getBoolean(0));
   }
 
 }

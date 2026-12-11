@@ -17,7 +17,7 @@ import io.vertx.core.VertxOptions;
 import io.vertx.core.json.JsonObject;
 import io.vertx.ext.web.client.WebClient;
 import io.vertx.junit5.VertxExtension;
-import io.vertx.reactivex.core.Vertx;
+import io.vertx.core.Vertx;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.UUID;
@@ -147,14 +147,14 @@ public abstract class AbstractRestVerticleTest {
     }
 
     TenantClient tenantClient =
-      new TenantClient(OKAPI_URL, TENANT_ID, "dummy-token", WebClient.create(vertx.getDelegate()));
+      new TenantClient(OKAPI_URL, TENANT_ID, "dummy-token", WebClient.create(vertx));
     DeploymentOptions restVerticleDeploymentOptions = new DeploymentOptions()
       .setConfig(new JsonObject().put("http.port", PORT));
 
     CompletableFuture<Void> setup = new CompletableFuture<>();
     vertx.deployVerticle(RestVerticle.class.getName(), restVerticleDeploymentOptions).onComplete(res -> {
       try {
-        postgresClientFactory = TestUtil.getPostgresClientFactory(vertx.getDelegate());
+        postgresClientFactory = TestUtil.getPostgresClientFactory(vertx);
         TenantAttributes tenantAttributes = new TenantAttributes();
         tenantAttributes.setModuleTo(ModuleName.getModuleName() + "-1.0.0");
         tenantAttributes.setParameters(Collections.singletonList(new Parameter()

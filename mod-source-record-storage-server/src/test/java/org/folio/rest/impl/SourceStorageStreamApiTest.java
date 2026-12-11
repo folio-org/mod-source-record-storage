@@ -6,8 +6,6 @@ import static org.hamcrest.Matchers.is;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.reactivex.BackpressureStrategy;
-import io.reactivex.Flowable;
 import io.restassured.RestAssured;
 import io.restassured.response.ExtractableResponse;
 import io.restassured.response.Response;
@@ -203,13 +201,9 @@ public class SourceStorageStreamApiTest extends AbstractRestVerticleTest {
       .statusCode(HttpStatus.SC_OK)
       .extract().response().asInputStream();
     List<Record> actual = new ArrayList<>();
-    flowableInputStreamScanner(response)
-      .map(r -> Json.decodeValue(r, Record.class))
-      .doFinally(() -> {
-        assertEquals(0, actual.size());
-        testContext.completeNow();
-      }).collect(() -> actual, List::add)
-        .subscribe();
+    actual.addAll(decodeLines(response, Record.class));
+    assertEquals(0, actual.size());
+    testContext.completeNow();
   }
 
   @Test
@@ -240,13 +234,9 @@ public class SourceStorageStreamApiTest extends AbstractRestVerticleTest {
       .extract().response().asInputStream();
 
       List<Record> actual = new ArrayList<>();
-    flowableInputStreamScanner(response)
-      .map(r -> Json.decodeValue(r, Record.class))
-      .doFinally(() -> {
-        assertEquals(4, actual.size());
-        testContext.completeNow();
-      }).collect(() -> actual, List::add)
-        .subscribe();
+    actual.addAll(decodeLines(response, Record.class));
+    assertEquals(4, actual.size());
+    testContext.completeNow();
   }
 
   @Test
@@ -286,13 +276,9 @@ public class SourceStorageStreamApiTest extends AbstractRestVerticleTest {
       .extract().response().asInputStream();
 
     List<Record> actual = new ArrayList<>();
-    flowableInputStreamScanner(response)
-      .map(r -> Json.decodeValue(r, Record.class))
-      .doFinally(() -> {
-        assertEquals(2, actual.size());
-        testContext.completeNow();
-      }).collect(() -> actual, List::add)
-      .subscribe();
+    actual.addAll(decodeLines(response, Record.class));
+    assertEquals(2, actual.size());
+    testContext.completeNow();
   }
 
   @Test
@@ -323,17 +309,13 @@ public class SourceStorageStreamApiTest extends AbstractRestVerticleTest {
       .extract().response().asInputStream();
 
       List<Record> actual = new ArrayList<>();
-    flowableInputStreamScanner(response)
-      .map(r -> Json.decodeValue(r, Record.class))
-      .doFinally(() -> {
-        assertEquals(2, actual.size());
-        assertEquals(marc_bib_record_2.getSnapshotId(), actual.get(0).getSnapshotId());
-        assertEquals(marc_bib_record_2.getSnapshotId(), actual.get(1).getSnapshotId());
-        assertEquals(false, actual.get(1).getAdditionalInfo().getSuppressDiscovery());
-        assertEquals(false, actual.get(1).getAdditionalInfo().getSuppressDiscovery());
-        testContext.completeNow();
-      }).collect(() -> actual, List::add)
-        .subscribe();
+    actual.addAll(decodeLines(response, Record.class));
+    assertEquals(2, actual.size());
+    assertEquals(marc_bib_record_2.getSnapshotId(), actual.get(0).getSnapshotId());
+    assertEquals(marc_bib_record_2.getSnapshotId(), actual.get(1).getSnapshotId());
+    assertEquals(false, actual.get(1).getAdditionalInfo().getSuppressDiscovery());
+    assertEquals(false, actual.get(1).getAdditionalInfo().getSuppressDiscovery());
+    testContext.completeNow();
   }
 
  @Test
@@ -370,15 +352,11 @@ public class SourceStorageStreamApiTest extends AbstractRestVerticleTest {
       .extract().response().asInputStream();
 
     List<Record> actual = new ArrayList<>();
-    flowableInputStreamScanner(response)
-      .map(r -> Json.decodeValue(r, Record.class))
-      .doFinally(() -> {
-        assertEquals(1, actual.size());
-        assertEquals(marcHoldingsRecord1.getSnapshotId(), actual.getFirst().getSnapshotId());
-        assertEquals(false, actual.getFirst().getAdditionalInfo().getSuppressDiscovery());
-        testContext.completeNow();
-      }).collect(() -> actual, List::add)
-      .subscribe();
+    actual.addAll(decodeLines(response, Record.class));
+    assertEquals(1, actual.size());
+    assertEquals(marcHoldingsRecord1.getSnapshotId(), actual.getFirst().getSnapshotId());
+    assertEquals(false, actual.getFirst().getAdditionalInfo().getSuppressDiscovery());
+    testContext.completeNow();
   }
 
   @Test
@@ -409,13 +387,9 @@ public class SourceStorageStreamApiTest extends AbstractRestVerticleTest {
       .extract().response().asInputStream();
 
     List<Record> actual = new ArrayList<>();
-    flowableInputStreamScanner(response)
-      .map(r -> Json.decodeValue(r, Record.class))
-      .doFinally(() -> {
-        assertEquals(2, actual.size());
-        testContext.completeNow();
-      }).collect(() -> actual, List::add)
-        .subscribe();
+    actual.addAll(decodeLines(response, Record.class));
+    assertEquals(2, actual.size());
+    testContext.completeNow();
   }
 
   @Test
@@ -503,17 +477,13 @@ public class SourceStorageStreamApiTest extends AbstractRestVerticleTest {
       .extract().response().asInputStream();
 
     List<SourceRecord> actual = new ArrayList<>();
-    flowableInputStreamScanner(response)
-      .map(r -> Json.decodeValue(r, SourceRecord.class))
-      .doFinally(() -> {
-        assertEquals(2, actual.size());
-        assertEquals(true, Objects.nonNull(actual.get(0).getParsedRecord()));
-        assertEquals(true, Objects.nonNull(actual.get(1).getParsedRecord()));
-        assertEquals(secondHrid, actual.get(0).getExternalIdsHolder().getInstanceHrid());
-        assertEquals(secondHrid, actual.get(1).getExternalIdsHolder().getInstanceHrid());
-        testContext.completeNow();
-      }).collect(() -> actual, List::add)
-        .subscribe();
+    actual.addAll(decodeLines(response, SourceRecord.class));
+    assertEquals(2, actual.size());
+    assertEquals(true, Objects.nonNull(actual.get(0).getParsedRecord()));
+    assertEquals(true, Objects.nonNull(actual.get(1).getParsedRecord()));
+    assertEquals(secondHrid, actual.get(0).getExternalIdsHolder().getInstanceHrid());
+    assertEquals(secondHrid, actual.get(1).getExternalIdsHolder().getInstanceHrid());
+    testContext.completeNow();
   }
 
   @Test
@@ -540,14 +510,10 @@ public class SourceStorageStreamApiTest extends AbstractRestVerticleTest {
       .extract().response().asInputStream();
 
     List<SourceRecord> actual = new ArrayList<>();
-    flowableInputStreamScanner(response)
-      .map(r -> Json.decodeValue(r, SourceRecord.class))
-      .doFinally(() -> {
-        assertEquals(1, actual.size());
-        assertEquals(true, Objects.nonNull(actual.getFirst().getParsedRecord()));
-        testContext.completeNow();
-      }).collect(() -> actual, List::add)
-        .subscribe();
+    actual.addAll(decodeLines(response, SourceRecord.class));
+    assertEquals(1, actual.size());
+    assertEquals(true, Objects.nonNull(actual.getFirst().getParsedRecord()));
+    testContext.completeNow();
   }
 
   @Test
@@ -572,13 +538,9 @@ public class SourceStorageStreamApiTest extends AbstractRestVerticleTest {
       .extract().response().asInputStream();
 
     List<SourceRecord> actual = new ArrayList<>();
-    flowableInputStreamScanner(response)
-      .map(r -> Json.decodeValue(r, SourceRecord.class))
-      .doFinally(() -> {
-        assertEquals(0, actual.size());
-        testContext.completeNow();
-      }).collect(() -> actual, List::add)
-        .subscribe();
+    actual.addAll(decodeLines(response, SourceRecord.class));
+    assertEquals(0, actual.size());
+    testContext.completeNow();
   }
 
   @Test
@@ -596,13 +558,9 @@ public class SourceStorageStreamApiTest extends AbstractRestVerticleTest {
       .extract().response().asInputStream();
 
     List<SourceRecord> actual = new ArrayList<>();
-    flowableInputStreamScanner(response)
-      .map(r -> Json.decodeValue(r, SourceRecord.class))
-      .doFinally(() -> {
-        assertEquals(0, actual.size());
-        testContext.completeNow();
-      }).collect(() -> actual, List::add)
-        .subscribe();
+    actual.addAll(decodeLines(response, SourceRecord.class));
+    assertEquals(0, actual.size());
+    testContext.completeNow();
   }
 
   @Test
@@ -633,13 +591,9 @@ public class SourceStorageStreamApiTest extends AbstractRestVerticleTest {
       .extract().response().asInputStream();
 
     List<SourceRecord> actual = new ArrayList<>();
-    flowableInputStreamScanner(response)
-      .map(r -> Json.decodeValue(r, SourceRecord.class))
-      .doFinally(() -> {
-        assertEquals(0, actual.size());
-        testContext.completeNow();
-      }).collect(() -> actual, List::add)
-        .subscribe();
+    actual.addAll(decodeLines(response, SourceRecord.class));
+    assertEquals(0, actual.size());
+    testContext.completeNow();
   }
 
   @Test
@@ -709,24 +663,20 @@ public class SourceStorageStreamApiTest extends AbstractRestVerticleTest {
       .extract().response().asInputStream();
 
     List<SourceRecord> actual = new ArrayList<>();
-    flowableInputStreamScanner(response)
-      .map(r -> Json.decodeValue(r, SourceRecord.class))
-      .doFinally(() -> {
-        assertEquals(4, actual.size());
-        assertEquals(true, Objects.nonNull(actual.get(0).getParsedRecord()));
-        assertEquals(true, Objects.nonNull(actual.get(1).getParsedRecord()));
-        assertEquals(true, Objects.nonNull(actual.get(2).getParsedRecord()));
-        assertEquals(true, Objects.nonNull(actual.get(3).getParsedRecord()));
-        assertEquals(false, actual.get(0).getDeleted());
-        assertEquals(false, actual.get(1).getDeleted());
-        assertEquals(false, actual.get(2).getDeleted());
-        assertEquals(false, actual.get(3).getDeleted());
-        assertEquals(true, actual.get(0).getMetadata().getCreatedDate().after(actual.get(1).getMetadata().getCreatedDate()));
-        assertEquals(true, actual.get(1).getMetadata().getCreatedDate().after(actual.get(2).getMetadata().getCreatedDate()));
-        assertEquals(true, actual.get(2).getMetadata().getCreatedDate().after(actual.get(3).getMetadata().getCreatedDate()));
-        testContext.completeNow();
-      }).collect(() -> actual, List::add)
-        .subscribe();
+    actual.addAll(decodeLines(response, SourceRecord.class));
+    assertEquals(4, actual.size());
+    assertEquals(true, Objects.nonNull(actual.get(0).getParsedRecord()));
+    assertEquals(true, Objects.nonNull(actual.get(1).getParsedRecord()));
+    assertEquals(true, Objects.nonNull(actual.get(2).getParsedRecord()));
+    assertEquals(true, Objects.nonNull(actual.get(3).getParsedRecord()));
+    assertEquals(false, actual.get(0).getDeleted());
+    assertEquals(false, actual.get(1).getDeleted());
+    assertEquals(false, actual.get(2).getDeleted());
+    assertEquals(false, actual.get(3).getDeleted());
+    assertEquals(true, actual.get(0).getMetadata().getCreatedDate().after(actual.get(1).getMetadata().getCreatedDate()));
+    assertEquals(true, actual.get(1).getMetadata().getCreatedDate().after(actual.get(2).getMetadata().getCreatedDate()));
+    assertEquals(true, actual.get(2).getMetadata().getCreatedDate().after(actual.get(3).getMetadata().getCreatedDate()));
+    testContext.completeNow();
   }
 
   @Test
@@ -744,19 +694,15 @@ public class SourceStorageStreamApiTest extends AbstractRestVerticleTest {
       .extract().response().asInputStream();
 
     List<SourceRecord> actual = new ArrayList<>();
-    flowableInputStreamScanner(response)
-      .map(r -> Json.decodeValue(r, SourceRecord.class))
-      .doFinally(() -> {
-        assertEquals(2, actual.size());
-        assertEquals(true, Objects.nonNull(actual.get(0).getParsedRecord()));
-        assertEquals(true, Objects.nonNull(actual.get(1).getParsedRecord()));
-        assertEquals(false, actual.get(0).getDeleted());
-        assertEquals(false, actual.get(1).getDeleted());
-        assertEquals(11, actual.get(0).getOrder());
-        assertEquals(101, actual.get(1).getOrder());
-        testContext.completeNow();
-      }).collect(() -> actual, List::add)
-        .subscribe();
+    actual.addAll(decodeLines(response, SourceRecord.class));
+    assertEquals(2, actual.size());
+    assertEquals(true, Objects.nonNull(actual.get(0).getParsedRecord()));
+    assertEquals(true, Objects.nonNull(actual.get(1).getParsedRecord()));
+    assertEquals(false, actual.get(0).getDeleted());
+    assertEquals(false, actual.get(1).getDeleted());
+    assertEquals(11, actual.get(0).getOrder());
+    assertEquals(101, actual.get(1).getOrder());
+    testContext.completeNow();
   }
 
   @Test
@@ -793,62 +739,54 @@ public class SourceStorageStreamApiTest extends AbstractRestVerticleTest {
       .extract().response().asInputStream();
 
     List<SourceRecord> sourceRecordList = new ArrayList<>();
-    flowableInputStreamScanner(result)
-      .map(r -> Json.decodeValue(r, SourceRecord.class))
-      .doFinally(() -> {
-        assertEquals(true, sourceRecordList.get(0).getMetadata().getUpdatedDate().after(fromDate));
-        assertEquals(true, sourceRecordList.get(1).getMetadata().getUpdatedDate().after(fromDate));
-        assertEquals(true, sourceRecordList.get(0).getMetadata().getUpdatedDate().before(toDate));
-        assertEquals(true, sourceRecordList.get(1).getMetadata().getUpdatedDate().before(toDate));
+    sourceRecordList.addAll(decodeLines(result, SourceRecord.class));
+    assertEquals(true, sourceRecordList.get(0).getMetadata().getUpdatedDate().after(fromDate));
+    assertEquals(true, sourceRecordList.get(1).getMetadata().getUpdatedDate().after(fromDate));
+    assertEquals(true, sourceRecordList.get(0).getMetadata().getUpdatedDate().before(toDate));
+    assertEquals(true, sourceRecordList.get(1).getMetadata().getUpdatedDate().before(toDate));
 
-        RestAssured.given()
-          .spec(spec)
-          .when()
-          .get(SOURCE_STORAGE_SOURCE_RECORDS_PATH + "?updatedAfter=" + from)
-          .then()
-          .statusCode(HttpStatus.SC_OK)
-          .body("sourceRecords.size()", is(4))
-          .body("totalRecords", is(4))
-          .body("sourceRecords*.deleted", everyItem(is(false)));
+    RestAssured.given()
+      .spec(spec)
+      .when()
+      .get(SOURCE_STORAGE_SOURCE_RECORDS_PATH + "?updatedAfter=" + from)
+      .then()
+      .statusCode(HttpStatus.SC_OK)
+      .body("sourceRecords.size()", is(4))
+      .body("totalRecords", is(4))
+      .body("sourceRecords*.deleted", everyItem(is(false)));
 
-        RestAssured.given()
-          .spec(spec)
-          .when()
-          .get(SOURCE_STORAGE_SOURCE_RECORDS_PATH + "?updatedAfter=" + to)
-          .then()
-          .statusCode(HttpStatus.SC_OK)
-          .body("sourceRecords.size()", is(1))
-          .body("totalRecords", is(1))
-          .body("sourceRecords*.deleted", everyItem(is(false)));
+    RestAssured.given()
+      .spec(spec)
+      .when()
+      .get(SOURCE_STORAGE_SOURCE_RECORDS_PATH + "?updatedAfter=" + to)
+      .then()
+      .statusCode(HttpStatus.SC_OK)
+      .body("sourceRecords.size()", is(1))
+      .body("totalRecords", is(1))
+      .body("sourceRecords*.deleted", everyItem(is(false)));
 
-        RestAssured.given()
-          .spec(spec)
-          .when()
-          .get(SOURCE_STORAGE_SOURCE_RECORDS_PATH + "?updatedBefore=" + to)
-          .then()
-          .statusCode(HttpStatus.SC_OK)
-          .body("sourceRecords.size()", is(3))
-          .body("totalRecords", is(3))
-          .body("sourceRecords*.deleted", everyItem(is(false)));
+    RestAssured.given()
+      .spec(spec)
+      .when()
+      .get(SOURCE_STORAGE_SOURCE_RECORDS_PATH + "?updatedBefore=" + to)
+      .then()
+      .statusCode(HttpStatus.SC_OK)
+      .body("sourceRecords.size()", is(3))
+      .body("totalRecords", is(3))
+      .body("sourceRecords*.deleted", everyItem(is(false)));
 
-        InputStream response = RestAssured.given()
-          .spec(spec)
-          .when()
-          .get(SOURCE_STORAGE_STREAM_SOURCE_RECORDS_PATH + "?updatedBefore=" + from)
-          .then()
-          .statusCode(HttpStatus.SC_OK)
-          .extract().response().asInputStream();
+    InputStream response = RestAssured.given()
+      .spec(spec)
+      .when()
+      .get(SOURCE_STORAGE_STREAM_SOURCE_RECORDS_PATH + "?updatedBefore=" + from)
+      .then()
+      .statusCode(HttpStatus.SC_OK)
+      .extract().response().asInputStream();
 
-        List<SourceRecord> actual = new ArrayList<>();
-        flowableInputStreamScanner(response)
-          .map(r -> Json.decodeValue(r, SourceRecord.class))
-          .doFinally(() -> {
-            assertEquals(0, actual.size());
-            testContext.completeNow();
-          }).collect(() -> actual, List::add)
-            .subscribe();
-      }).collect(() -> sourceRecordList, List::add)
-        .subscribe();
+    List<SourceRecord> actual = new ArrayList<>();
+    actual.addAll(decodeLines(response, SourceRecord.class));
+    assertEquals(0, actual.size());
+    testContext.completeNow();
   }
 
   @Test
@@ -1461,15 +1399,17 @@ public class SourceStorageStreamApiTest extends AbstractRestVerticleTest {
     testContext.completeNow();
   }
 
-  private Flowable<String> flowableInputStreamScanner(InputStream inputStream) {
-    return Flowable.create(subscriber -> {
-        try (Scanner scanner = new Scanner(inputStream, StandardCharsets.UTF_8)) {
-        while (scanner.hasNext()) {
-          subscriber.onNext(scanner.nextLine());
-        }
+  /**
+   * The objects of a stream response, one JSON object per line.
+   */
+  private static <T> List<T> decodeLines(InputStream inputStream, Class<T> type) {
+    try (Scanner scanner = new Scanner(inputStream, StandardCharsets.UTF_8)) {
+      List<T> objects = new ArrayList<>();
+      while (scanner.hasNext()) {
+        objects.add(Json.decodeValue(scanner.nextLine(), type));
       }
-      subscriber.onComplete();
-    }, BackpressureStrategy.BUFFER);
+      return objects;
+    }
   }
 
 }

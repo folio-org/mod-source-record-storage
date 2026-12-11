@@ -1,5 +1,9 @@
 package org.folio.dao;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 import static org.folio.dao.RecordDaoImpl.INDEXERS_DELETION_LOCK_NAMESPACE_ID;
 import static org.folio.rest.jaxrs.model.Record.State.ACTUAL;
 import static org.folio.rest.jaxrs.model.Record.State.DELETED;
@@ -17,12 +21,17 @@ import static org.mockito.Mockito.verify;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.vertx.core.Future;
 import io.vertx.junit5.VertxTestContext;
+import io.vertx.pgclient.PgException;
+import io.vertx.sqlclient.Pool;
+import io.vertx.sqlclient.SqlConnection;
 import java.io.IOException;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 import org.folio.TestMocks;
 import org.folio.TestUtil;
 import org.folio.dao.util.AdvisoryLockUtil;
@@ -30,6 +39,7 @@ import org.folio.dao.util.IdType;
 import org.folio.dao.util.MatchField;
 import org.folio.dao.util.RecordType;
 import org.folio.dao.util.SnapshotDaoUtil;
+import org.folio.dao.util.executor.PgPoolQueryExecutor;
 import org.folio.okapi.common.XOkapiHeaders;
 import org.folio.processing.value.MissingValue;
 import org.folio.processing.value.StringValue;
@@ -37,6 +47,7 @@ import org.folio.rest.jaxrs.model.ExternalIdsHolder;
 import org.folio.rest.jaxrs.model.ParsedRecord;
 import org.folio.rest.jaxrs.model.RawRecord;
 import org.folio.rest.jaxrs.model.Record;
+import org.folio.rest.jaxrs.model.RecordCollection;
 import org.folio.rest.jaxrs.model.RecordsBatchResponse;
 import org.folio.rest.jaxrs.model.Snapshot;
 import org.folio.services.AbstractLBServiceTest;
@@ -45,8 +56,10 @@ import org.folio.services.entities.RecordsModifierOperator;
 import org.folio.services.util.TypeConnection;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.AdditionalAnswers;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -113,6 +126,38 @@ public class RecordDaoImplTest extends AbstractLBServiceTest {
     SnapshotDaoUtil.deleteAll(postgresClientFactory.getQueryExecutor(TENANT_ID))
       .onComplete(testContext.succeedingThenComplete());
   }
+  @DisplayName("should report each updated parsed record once when the update transaction is retried")
+  @Test
+  void shouldReportEachUpdatedParsedRecordOnce_whenUpdateTransactionIsRetried(VertxTestContext testContext) {
+    // arrange
+    var realPool = postgresClientFactory.getCachedPool(TENANT_ID);
+    var conflictOncePool = mock(Pool.class, AdditionalAnswers.delegatesTo(realPool));
+    var conflicted = new AtomicBoolean();
+    doAnswer(invocation -> {
+      Function<SqlConnection, Future<Object>> transaction = invocation.getArgument(0);
+      Future<Object> attempt = realPool.withTransaction(transaction);
+      // the first attempt updates the records, then fails as a serialization failure, which is retried
+      return conflicted.getAndSet(true) ? attempt : attempt.compose(result -> Future.failedFuture(
+        new PgException("could not serialize access", "ERROR", "40001", null)));
+    }).when(conflictOncePool).withTransaction(any());
+    var factory = mock(PostgresClientFactory.class);
+    doReturn(new PgPoolQueryExecutor(conflictOncePool, 1, 1)).when(factory).getQueryExecutor(TENANT_ID);
+    var dao = new RecordDaoImpl(factory, recordDomainEventPublisher);
+    var recordCollection = new RecordCollection().withRecords(List.of(marcRecord)).withTotalRecords(1);
+
+    // act
+    var result = dao.updateParsedRecords(recordCollection, okapiHeaders);
+
+    // assert
+    result.onComplete(testContext.succeeding(response -> testContext.verify(() -> {
+      assertThat(conflicted).isTrue();
+      assertThat(response.getParsedRecords()).hasSize(1);
+      assertThat(response.getTotalRecords()).isEqualTo(1);
+      verify(recordDomainEventPublisher, times(1)).publishRecordUpdated(any(), any(), any());
+      testContext.completeNow();
+    })));
+  }
+
 
   @Test
   void shouldReturnMultipleRecordsOnGetMatchedRecordsIfMatchedRecordIdsNotSpecified(VertxTestContext testContext) {
@@ -303,7 +348,7 @@ public class RecordDaoImplTest extends AbstractLBServiceTest {
     String seedExternalId = UUID.randomUUID().toString();
     String originalContent = TestUtil.readFileFromPath(PARSED_MARC_RECORD_CONTENT_SAMPLE_PATH);
     // Replace a controlled field value inside the MARC JSON so that the content stays
-    // structurally valid and formatRecord() does not fall back to an ErrorRecord.
+    // structurally valid and its validation does not fall back to an ErrorRecord.
     String originalMarker = "20141107001016.0";
     String modifiedMarker = "20990101000000.0";
     assertTrue(originalContent.contains(originalMarker));

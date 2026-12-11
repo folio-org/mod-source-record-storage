@@ -1,13 +1,12 @@
 package org.folio.services;
 
-import java.util.Collection;
+import org.folio.dao.SnapshotFilter;
+import org.folio.dao.SnapshotSort;
 import java.util.Optional;
 
 import org.folio.dao.SnapshotDao;
 import org.folio.rest.jaxrs.model.Snapshot;
 import org.folio.rest.jaxrs.model.SnapshotCollection;
-import org.jooq.Condition;
-import org.jooq.OrderField;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -29,9 +28,9 @@ public class SnapshotServiceImpl implements SnapshotService {
   }
 
   @Override
-  public Future<SnapshotCollection> getSnapshots(Condition condition, Collection<OrderField<?>> orderFields,
+  public Future<SnapshotCollection> getSnapshots(SnapshotFilter filter, SnapshotSort sort,
       int offset, int limit, String tenantId) {
-    return snapshotDao.getSnapshots(condition, orderFields, offset, limit, tenantId);
+    return snapshotDao.getSnapshots(filter, sort, offset, limit, tenantId);
   }
 
   @Override

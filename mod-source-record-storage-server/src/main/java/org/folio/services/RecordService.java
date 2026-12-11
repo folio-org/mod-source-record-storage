@@ -1,9 +1,10 @@
 package org.folio.services;
 
-import io.reactivex.Flowable;
+import org.folio.dao.RecordFilter;
+import org.folio.dao.RecordSort;
 import io.vertx.core.Future;
+import io.vertx.core.streams.WriteStream;
 import io.vertx.sqlclient.Row;
-import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -21,38 +22,39 @@ import org.folio.rest.jaxrs.model.RecordsIdentifiersCollection;
 import org.folio.rest.jaxrs.model.SourceRecord;
 import org.folio.rest.jaxrs.model.SourceRecordCollection;
 import org.folio.rest.jaxrs.model.StrippedParsedRecordCollection;
-import org.folio.rest.jooq.enums.RecordState;
 import org.folio.services.entities.RecordsModifierOperator;
-import org.jooq.Condition;
-import org.jooq.OrderField;
 
 public interface RecordService {
 
   /**
-   * Searches for {@link Record} by {@link Condition} and ordered by collection of {@link OrderField} with offset and limit
+   * Searches for {@link Record} by {@link RecordFilter} and {@link RecordSort} with offset and limit
    *
-   * @param condition   query where condition
+   * @param filter      filter of the records to search for
    * @param recordType  record type
-   * @param orderFields fields to order by
+   * @param sort        sort order
    * @param offset      starting index in a list of results
    * @param limit       limit of records for pagination
    * @param tenantId    tenant id
    * @return {@link Future} of {@link RecordCollection}
    */
-  Future<RecordCollection> getRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields, int offset, int limit, String tenantId);
+  Future<RecordCollection> getRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset,
+                                      int limit, String tenantId);
 
   /**
-   * Stream {@link Record} by {@link Condition} and ordered by collection of {@link OrderField} with offset and limit
+   * Stream {@link Record} by {@link RecordFilter} and {@link RecordSort} with offset and limit
    *
-   * @param condition   query where condition
+   * @param filter      filter of the records to search for
    * @param recordType  record type
-   * @param orderFields fields to order by
+   * @param sort        sort order
    * @param offset      starting index in a list of results
    * @param limit       limit of records for pagination
    * @param tenantId    tenant id
-   * @return {@link Flowable} of {@link Record}
+   * @param destination where the records are written, it is ended when every record is written
+   * @return future completed when every record is written and the destination is ended; failed when the query or a
+   *         write fails, the destination is then not ended
    */
-  Flowable<Record> streamRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields, int offset, int limit, String tenantId);
+  Future<Void> streamRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset, int limit,
+                             String tenantId, WriteStream<Record> destination);
 
   /**
    * Searches for record by id
@@ -116,38 +118,46 @@ public interface RecordService {
   Future<Record> updateRecordGeneration(String matchedId, Record rec, Map<String, String> okapiHeaders);
 
   /**
-   * Searches for {@link SourceRecord} by {@link Condition} and ordered by order fields with offset and limit
+   * Searches for {@link SourceRecord} by {@link RecordFilter} and {@link RecordSort} with offset and limit
    *
-   * @param condition   query where condition
+   * @param filter      filter of the records to search for
    * @param recordType  record type
-   * @param orderFields fields to order by
+   * @param sort        sort order
    * @param offset      starting index in a list of results
    * @param limit       limit of records for pagination
    * @param tenantId    tenant id
    * @return future with {@link SourceRecordCollection}
    */
-  Future<SourceRecordCollection> getSourceRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields, int offset, int limit, String tenantId);
+  Future<SourceRecordCollection> getSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort,
+                                                  int offset, int limit, String tenantId);
 
   /**
-   * Stream {@link SourceRecord} by {@link Condition} and ordered by order fields with offset and limit
+   * Stream {@link SourceRecord} by {@link RecordFilter} and {@link RecordSort} with offset and limit
    *
-   * @param condition   query where condition
+   * @param filter      filter of the records to search for
    * @param recordType  record type
-   * @param orderFields fields to order by
+   * @param sort        sort order
    * @param offset      starting index in a list of results
    * @param limit       limit of records for pagination
    * @param tenantId    tenant id
-   * @return {@link Flowable} of {@link SourceRecord}
+   * @param destination where the records are written, it is ended when every record is written
+   * @return future completed when every record is written and the destination is ended; failed when the query or a
+   *         write fails, the destination is then not ended
    */
-  Flowable<SourceRecord> streamSourceRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields, int offset, int limit, String tenantId);
+  Future<Void> streamSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset,
+                                   int limit, String tenantId, WriteStream<SourceRecord> destination);
 
   /**
    * Stream [instanceId, totalCount]  of the marc record by search expressions with offset and limit
    *
    * @param searchParameters params needed for search
-   * @return {@link Flowable} of {@link Record id}
+   * @param destination      where the rows are written, it is ended when every row is written
+   * @return future completed when every row is written and the destination is ended; failed when the search
+   *         expressions are missing or not valid, or when the query or a write fails, the destination is then not
+   *         ended
    */
-  Flowable<Row> streamMarcRecordIds(RecordSearchParameters searchParameters, String tenantId);
+  Future<Void> streamMarcRecordIds(RecordSearchParameters searchParameters, String tenantId,
+                                   WriteStream<Row> destination);
 
   /**
    * Searches for {@link SourceRecord} where id in a list of ids defined by id type. i.e. INSTANCE or RECORD
@@ -172,7 +182,7 @@ public interface RecordService {
    * @param tenantId       tenant id
    * @return future with optional source record
    */
-  Future<Optional<SourceRecord>> getSourceRecordById(String id, IdType idType, RecordState state, String tenantId);
+  Future<Optional<SourceRecord>> getSourceRecordById(String id, IdType idType, Record.State state, String tenantId);
 
   /**
    * Searches for {@link Record} by condition specified in {@link RecordMatchingDto}
@@ -270,7 +280,7 @@ public interface RecordService {
    * @param tenantId  tenant id
    * @return void future
    */
-  Future<Void> updateRecordsState(String matchedId, RecordState state, RecordType recordType, String tenantId);
+  Future<Void> updateRecordsState(String matchedId, Record.State state, RecordType recordType, String tenantId);
 
   Future<Void> deleteRecordById(String id, IdType idType, Map<String, String> okapiHeaders);
 

@@ -2,30 +2,24 @@ package org.folio.dao;
 
 import static java.lang.String.format;
 
-import com.zaxxer.hikari.HikariConfig;
-import com.zaxxer.hikari.HikariDataSource;
 import io.vertx.core.Future;
+import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.json.JsonObject;
 import io.vertx.core.net.ClientSSLOptions;
 import io.vertx.core.net.NetClientOptions;
 import io.vertx.core.net.PemTrustOptions;
+import io.vertx.pgclient.PgBuilder;
 import io.vertx.pgclient.PgConnectOptions;
 import io.vertx.pgclient.SslMode;
-import io.vertx.reactivex.core.Vertx;
-import io.vertx.reactivex.pgclient.PgBuilder;
-import io.vertx.reactivex.sqlclient.Pool;
+import io.vertx.sqlclient.Pool;
 import io.vertx.sqlclient.PoolOptions;
-import java.sql.Connection;
-import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import javax.annotation.PreDestroy;
-import javax.sql.DataSource;
-import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.folio.dao.util.executor.PgPoolQueryExecutor;
@@ -33,30 +27,24 @@ import org.folio.rest.persist.LoadConfs;
 import org.folio.rest.persist.PostgresClient;
 import org.folio.rest.tools.utils.Envs;
 import org.folio.rest.tools.utils.ModuleName;
-import org.jooq.Configuration;
-import org.jooq.SQLDialect;
-import org.jooq.impl.DefaultConfiguration;
-import org.postgresql.ds.PGSimpleDataSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
- * The database clients of the module: a reactive {@link Pool} per tenant for almost every query, and
- * a blocking JDBC {@link DataSource} per tenant for the batch operations that run on worker threads.
+ * The database client of the module: a reactive {@link Pool} per tenant.
  *
  * <p>The module creates a single Spring context ({@code InitAPIImpl}), and the consumer verticles
  * are built from it by {@code SpringVerticleFactory}, so this {@link Component} is one instance per
- * module and holds one pool and one data source per tenant.
+ * module and holds one pool per tenant.
  *
- * <p>The configuration and the caches belong to the instance. Constructing a factory therefore has
+ * <p>The configuration and the cache belong to the instance. Constructing a factory therefore has
  * no effect on any other one, and the pools of an instance are reachable only through it, which is
  * what {@link #closeAll()} and {@link #closeTenant(String)} release.
  */
 @Component
 public class PostgresClientFactory {
 
-  public static final Configuration configuration = new DefaultConfiguration().set(SQLDialect.POSTGRES);
   public static final String HOST = "host";
   public static final String PORT = "port";
   public static final String DATABASE = "database";
@@ -79,8 +67,6 @@ public class PostgresClientFactory {
   private static final String APPLICATION_NAME_PROPERTY = "application_name";
   private static final String HOSTNAME_VERIFICATION_ALGORITHM = "HTTPS";
   private static final String TRANSPORT_PROTOCOL = "TLSv1.3";
-  private static final String DISABLE_VALUE = "disable";
-  private static final String VERIFY_FULL_VALUE = "verify-full";
   private static final int DEFAULT_NUM_OF_RETRIES = 3;
   private static final long DEFAULT_RETRY_DELAY = 1000L;
 
@@ -97,7 +83,7 @@ public class PostgresClientFactory {
    * Sonar java:S3749 expects every member of a Spring singleton to be injected, so that no state is
    * shared by mistake. These members are the factory's own state on purpose: the configuration it
    * was created with and the pools it owns, which closeAll() and closeTenant(String) release. They
-   * were static before, which shared them between factories; the caches are thread safe.
+   * were static before, which shared them between factories; the cache is thread safe.
    */
   @SuppressWarnings("java:S3749")
   private final Vertx vertx;
@@ -109,17 +95,13 @@ public class PostgresClientFactory {
   private final JsonObject postgresConfig;
 
   /*
-   * The caches are reached from every Vert.x context of the module - the REST verticle and the
-   * consumer verticles - and the data source cache is also reached from executeBlocking worker
-   * threads, so they must be thread safe. Creating an entry has to happen once per tenant: a lost
+   * The cache is reached from every Vert.x context of the module - the REST verticle and the
+   * consumer verticles - so it must be thread safe. Creating an entry has to happen once per tenant: a lost
    * race would open a second pool, doubling the connections of that tenant and leaving a pool that
    * closeAll() never sees.
    */
   @SuppressWarnings("java:S3749")
   private final Map<String, Pool> poolCache = new ConcurrentHashMap<>();
-
-  @SuppressWarnings("java:S3749")
-  private final Map<String, DataSource> dataSourceCache = new ConcurrentHashMap<>();
 
   /*
    * Defaults are assigned here as well so that a factory created outside of Spring, as tests do,
@@ -132,7 +114,7 @@ public class PostgresClientFactory {
   private long retryDelay = DEFAULT_RETRY_DELAY;
 
   @Autowired
-  public PostgresClientFactory(io.vertx.core.Vertx vertx) {
+  public PostgresClientFactory(Vertx vertx) {
     // the config file path is RMB's, it is used only when the DB_* environment variables are unset
     this(vertx, PostgresClient.getConfigFilePath());
   }
@@ -144,8 +126,8 @@ public class PostgresClientFactory {
    * @param configFilePath path of the database configuration file, read only when the {@code DB_*}
    *                       environment variables are not set
    */
-  public PostgresClientFactory(io.vertx.core.Vertx vertx, String configFilePath) {
-    this.vertx = Vertx.newInstance(vertx);
+  public PostgresClientFactory(Vertx vertx, String configFilePath) {
+    this.vertx = vertx;
     this.postgresConfigFilePath = configFilePath;
     var environmentConfig = Envs.allDBConfs();
     if (environmentConfig.isEmpty()) {
@@ -165,7 +147,7 @@ public class PostgresClientFactory {
    * @return query executor
    */
   public PgPoolQueryExecutor getQueryExecutor(String tenantId) {
-    return new PgPoolQueryExecutor(getCachedPool(tenantId).getDelegate(), numOfRetries, retryDelay);
+    return new PgPoolQueryExecutor(getCachedPool(tenantId), numOfRetries, retryDelay);
   }
 
   /**
@@ -179,12 +161,11 @@ public class PostgresClientFactory {
   }
 
   /**
-   * Close all pools and data sources of this factory.
+   * Close all pools of this factory.
    *
    * @return future completed when every pool is closed
    */
   public Future<Void> closeAll() {
-    closeDataSources();
     List<Future<Void>> closeFutures = poolCache.values()
       .stream()
       .map(PostgresClientFactory::closePool)
@@ -198,16 +179,15 @@ public class PostgresClientFactory {
   }
 
   /**
-   * Close and evict the cached pool and data source of a single tenant, for example when the tenant
+   * Close and evict the cached pool of a single tenant, for example when the tenant
    * is purged. The tenant's schema is then dropped, and the connections of that tenant have their
-   * {@code search_path} set to it, so they must not stay in the caches. Closing them before the
+   * {@code search_path} set to it, so it must not stay in the cache. Closing them before the
    * schema is dropped also keeps a pooled session from blocking the {@code DROP SCHEMA}.
    *
    * @param tenantId tenant id
    * @return future completed when the tenant's pool is closed
    */
   public Future<Void> closeTenant(String tenantId) {
-    closeDataSource(dataSourceCache.remove(tenantId));
     var pool = poolCache.remove(tenantId);
     if (pool == null) {
       return Future.succeededFuture();
@@ -224,17 +204,6 @@ public class PostgresClientFactory {
   protected void setRetryPolicy(int retries, long retryDelay) {
     this.numOfRetries = retries;
     this.retryDelay = retryDelay;
-  }
-
-  /**
-   * Get database {@link Connection}
-   *
-   * @param tenantId tenant id
-   * @return pooled database connection
-   * @throws SQLException if connection cannot be established
-   */
-  Connection getConnection(String tenantId) throws SQLException {
-    return getDataSource(tenantId).getConnection();
   }
 
   /**
@@ -349,16 +318,6 @@ public class PostgresClientFactory {
       .setTcpUserTimeout(getTcpUserTimeout());
   }
 
-  /**
-   * Close and evict every cached {@link DataSource}. Without this the cache would keep Hikari pools
-   * bound to a database (e.g. a test container) that has already been stopped, causing
-   * "connection refused" on reuse.
-   */
-  private void closeDataSources() {
-    dataSourceCache.values().forEach(PostgresClientFactory::closeDataSource);
-    dataSourceCache.clear();
-  }
-
   private Pool createPool(String tenantId) {
     Integer maxPoolSize = postgresConfig.getInteger(DB_MAXPOOLSIZE, DB_MAXPOOLSIZE_DEFAULT_VALUE);
     LOG.info("createPool:: Creating new database connection for tenant {} with poolSize {}", tenantId, maxPoolSize);
@@ -379,8 +338,7 @@ public class PostgresClientFactory {
   }
 
   /**
-   * Require TLS and verify the server against the configured certificate, the same way the JDBC data
-   * source does with {@link PemSslSocketFactory}.
+   * Require TLS and verify the server against the configured certificate.
    *
    * @param connectOptions options to configure
    * @param serverPem      certificate in PEM format, one or more concatenated certificates
@@ -431,60 +389,6 @@ public class PostgresClientFactory {
     LOG.warn("getTcpUserTimeout:: Invalid {} value '{}', it must be a non-negative number of milliseconds; "
       + "using the default {} ms", TCP_USER_TIMEOUT_ENV, value, DEFAULT_TCP_USER_TIMEOUT_MS);
     return DEFAULT_TCP_USER_TIMEOUT_MS;
-  }
-
-  private DataSource getDataSource(String tenantId) {
-    return dataSourceCache.computeIfAbsent(tenantId, this::createDataSource);
-  }
-
-  private DataSource createDataSource(String tenantId) {
-    Integer maxPoolSize = postgresConfig.getInteger(DB_MAXPOOLSIZE, DB_MAXPOOLSIZE_DEFAULT_VALUE);
-    LOG.info("createDataSource:: Creating new data source for tenant {} with poolSize {}", tenantId, maxPoolSize);
-
-    var config = new HikariConfig();
-    config.setDataSource(getPgSimpleDataSource());
-    config.setPoolName(format("%s-data-source", tenantId));
-    config.setMaximumPoolSize(maxPoolSize);
-    config.setMinimumIdle(0);
-    config.setIdleTimeout(postgresConfig.getLong(IDLE_TIMEOUT, (long) DEFAULT_IDLE_TIMEOUT_MS));
-    config.setSchema(convertToPsqlStandard(tenantId));
-    config.setUsername(postgresConfig.getString(USERNAME));
-    config.setPassword(postgresConfig.getString(PASSWORD));
-
-    return new HikariDataSource(config);
-  }
-
-  private DataSource getPgSimpleDataSource() {
-    var dataSource = new PGSimpleDataSource();
-    dataSource.setServerNames(new String[] {postgresConfig.getString(HOST)});
-    dataSource.setPortNumbers(new int[] {postgresConfig.getInteger(PORT)});
-    dataSource.setDatabaseName(postgresConfig.getString(DATABASE));
-
-    var certificate = postgresConfig.getString(SERVER_PEM);
-    LOG.info("Using certificate: {}", StringUtils.isNotBlank(certificate) ? "yes" : "no");
-    if (StringUtils.isNotBlank(certificate)) {
-      dataSource.setSslMode(VERIFY_FULL_VALUE);
-      dataSource.setSslfactory(PemSslSocketFactory.class.getName());
-      dataSource.setSslFactoryArg(certificate);
-    } else {
-      dataSource.setSslMode(DISABLE_VALUE);
-    }
-    return dataSource;
-  }
-
-  /**
-   * Close a {@link DataSource}, doing nothing when it is {@code null} or not closeable.
-   *
-   * @param dataSource data source to close
-   */
-  private static void closeDataSource(DataSource dataSource) {
-    if (dataSource instanceof AutoCloseable closeable) {
-      try {
-        closeable.close();
-      } catch (Exception e) {
-        LOG.error("Error closing data source", e);
-      }
-    }
   }
 
   // using RMB convention driven tenant to schema name

@@ -23,8 +23,8 @@ Provides PostgreSQL based storage to complement the data import module. Written 
 
 ## Compiling
 
-> [Docker](https://www.docker.com/) is now required to build mod-source-record-storage. [docker-maven-plugin](https://dmp.fabric8.io/) is used to create a Postgres Container
-for running [Liquibase](https://www.liquibase.org/) scripts and generating [jOOQ](https://www.jooq.org/) schema DAOs for type safe SQL query building.
+> Compiling does not need [Docker](https://www.docker.com/).
+The tests need Docker, they start PostgreSQL and Kafka with [Testcontainers](https://testcontainers.com/).
 
 ```
    mvn install
@@ -188,18 +188,17 @@ To simplify the tracking of schemas changes, the tenant versioning is displayed 
 
 ### Database connections
 
-The module keeps two connection pools per tenant: a reactive Vert.x pool used by almost all queries,
-and a blocking JDBC (Hikari) data source used by the batch operations that run inside
-`executeBlocking`. Both are configured from the standard FOLIO `DB_*` environment variables:
+The module keeps one reactive Vert.x connection pool per tenant, used by all queries. It is configured
+from the standard FOLIO `DB_*` environment variables:
 
 | Variable | Default | Applies to | Description |
 |---|---|---|---|
-| `DB_MAXPOOLSIZE` | `15` | both pools | maximum number of connections per tenant and pool |
-| `DB_CONNECTIONRELEASEDELAY` | `60000` | both pools | milliseconds after which an idle connection is closed |
+| `DB_MAXPOOLSIZE` | `15` | reactive pool | maximum number of connections per tenant |
+| `DB_CONNECTIONRELEASEDELAY` | `60000` | reactive pool | milliseconds after which an idle connection is closed |
 | `DB_MAX_LIFETIME` | `1800000` | reactive pool | milliseconds after which a connection is replaced |
 | `DB_CONNECTION_TIMEOUT` | `30` | reactive pool | **seconds** to wait for a connection from the pool |
 | `DB_TCP_USER_TIMEOUT` | `60000` | reactive pool | milliseconds that transmitted data may stay unacknowledged before the operating system aborts the connection (`TCP_USER_TIMEOUT`); `0` keeps the operating system default, which is about 15.5 minutes on Linux |
-| `DB_SERVER_PEM` | none | both pools | PEM encoded certificate of the database server; when set, both pools require TLS and verify the server against this certificate, otherwise TLS is disabled |
+| `DB_SERVER_PEM` | none | reactive pool | PEM encoded certificate of the database server; when set, the pool requires TLS and verifies the server against this certificate, otherwise TLS is disabled |
 
 `DB_TCP_USER_TIMEOUT` is what bounds a connection that was broken silently by something on the
 network path, for example NAT or conntrack on a Kubernetes node, a firewall, or a Pgpool VIP
@@ -213,11 +212,16 @@ The database has recently been redesigned to use standard relational table desig
 
 <img src="er-diagram.png" alt="Source Record Storage ER Diagram" style="display:block; float:none; margin-left:auto; margin-right:auto;" />
 
-## [jOOQ](https://www.jooq.org/)
+## SQL
 
-During the redesign we opted to use jOOQ for type safe fluent SQL building. The jOOQ type safe tables and resources are generated during the `generate-source` Maven lifecycle using [vertx-jooq](https://github.com/jklingsporn/vertx-jooq) reactive Vert.x generator. The code is generated from the database metadata. For this to occur during build, `liquibase-maven-plugin` is used to consume the Liquibase changelog and provision a temporary database started using `embedded-postgresql-maven-plugin`.
+The queries are plain SQL, executed with the reactive Vert.x PostgreSQL client. They are built from small fragments in
+the `org.folio.dao.sql` package: `Sql` (SQL text with `?` placeholders and the values to bind), `SqlCondition`,
+`OrderBy` and `ColumnValues` (INSERT, upsert and UPDATE statements). Table and column names are constants in the
+`org.folio.dao.table` package.
 
-> jOOQ affords plain SQL strings, but it is not recommended. Use of type safe Java abstraction including variable binding eliminates SQL injection vulnerabilities.
+> Every value is bound, never concatenated into the SQL text: only trusted names, such as the table and column
+> constants, are. `OrderBy` accepts only the columns of the table, so that the `orderBy` query parameter cannot
+> inject SQL.
 
 ## REST Client for mod-source-record-storage
 

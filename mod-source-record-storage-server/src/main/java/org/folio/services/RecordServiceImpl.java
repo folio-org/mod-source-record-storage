@@ -17,9 +17,11 @@ import static org.folio.services.util.AdditionalFieldsUtil.addFieldToMarcRecord;
 import static org.folio.services.util.AdditionalFieldsUtil.getFieldFromMarcRecord;
 import static org.folio.services.util.AdditionalFieldsUtil.getValueFromControlledField;
 
-import io.reactivex.Flowable;
+import org.folio.dao.RecordFilter;
+import org.folio.dao.RecordSort;
 import io.vertx.core.AsyncResult;
 import io.vertx.core.Future;
+import io.vertx.core.streams.WriteStream;
 import io.vertx.core.Promise;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
@@ -27,7 +29,6 @@ import io.vertx.pgclient.PgException;
 import io.vertx.sqlclient.Row;
 
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -73,7 +74,6 @@ import org.folio.rest.jaxrs.model.RecordsIdentifiersCollection;
 import org.folio.rest.jaxrs.model.SourceRecord;
 import org.folio.rest.jaxrs.model.SourceRecordCollection;
 import org.folio.rest.jaxrs.model.StrippedParsedRecordCollection;
-import org.folio.rest.jooq.enums.RecordState;
 import org.folio.services.caches.ConsortiumConfigurationCache;
 import org.folio.services.entities.RecordsModifierOperator;
 import org.folio.services.exceptions.DuplicateRecordException;
@@ -84,8 +84,6 @@ import org.folio.services.util.TypeConnection;
 import org.folio.services.util.parser.ParseFieldsResult;
 import org.folio.services.util.parser.ParseLeaderResult;
 import org.folio.services.util.parser.SearchExpressionParser;
-import org.jooq.Condition;
-import org.jooq.OrderField;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -103,7 +101,6 @@ public class RecordServiceImpl implements RecordService {
   private static final Character CORRECTED_LEADER_RECORD_STATUS = 'c';
   public static final String UPDATE_RECORD_DUPLICATE_EXCEPTION = "Incoming record could be a duplicate, incoming record generation should not be the same as matched record generation and the execution of job should be started after of creating the previous record generation";
   public static final String EXTERNAL_IDS_MISSING_ERROR = "MARC_BIB records must contain external instance and hr id's and 001 field into parsed record";
-  protected static final String UPDATE_RECORD_WITH_LINKED_DATA_ID_EXCEPTION = "Record with source=LINKED_DATA cannot be updated using QuickMARC. Please use Linked Data Editor.";
   public static final char SUBFIELD_S = 's';
   public static final char INDICATOR = 'f';
   private static final String TAG_001 = "001";
@@ -118,14 +115,15 @@ public class RecordServiceImpl implements RecordService {
   }
 
   @Override
-  public Future<RecordCollection> getRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields, int offset,
+  public Future<RecordCollection> getRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset,
                                              int limit, String tenantId) {
-    return recordDao.getRecords(condition, recordType, orderFields, offset, limit, tenantId);
+    return recordDao.getRecords(filter, recordType, sort, offset, limit, tenantId);
   }
 
   @Override
-  public Flowable<Record> streamRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields, int offset, int limit, String tenantId) {
-    return recordDao.streamRecords(condition, recordType, orderFields, offset, limit, tenantId);
+  public Future<Void> streamRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset,
+                                    int limit, String tenantId, WriteStream<Record> destination) {
+    return recordDao.streamRecords(filter, recordType, sort, offset, limit, tenantId, destination);
   }
 
   @Override
@@ -296,30 +294,38 @@ public class RecordServiceImpl implements RecordService {
   }
 
   @Override
-  public Future<SourceRecordCollection> getSourceRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields,
+  public Future<SourceRecordCollection> getSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort,
                                                          int offset, int limit, String tenantId) {
-    return recordDao.getSourceRecords(condition, recordType, orderFields, offset, limit, tenantId);
+    return recordDao.getSourceRecords(filter, recordType, sort, offset, limit, tenantId);
   }
 
   @Override
-  public Flowable<SourceRecord> streamSourceRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields, int offset, int limit, String tenantId) {
-    return recordDao.streamSourceRecords(condition, recordType, orderFields, offset, limit, tenantId);
+  public Future<Void> streamSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort,
+                                          int offset, int limit, String tenantId,
+                                          WriteStream<SourceRecord> destination) {
+    return recordDao.streamSourceRecords(filter, recordType, sort, offset, limit, tenantId, destination);
   }
 
   @Override
-  public Flowable<Row> streamMarcRecordIds(RecordSearchParameters searchParameters, String tenantId) {
+  public Future<Void> streamMarcRecordIds(RecordSearchParameters searchParameters, String tenantId,
+                                          WriteStream<Row> destination) {
     if (searchParameters.getLeaderSearchExpression() == null && searchParameters.getFieldsSearchExpression() == null) {
-      throw new IllegalArgumentException("The 'leaderSearchExpression' and the 'fieldsSearchExpression' are missing");
+      return Future.failedFuture(
+        new BadRequestException("The 'leaderSearchExpression' and the 'fieldsSearchExpression' are missing"));
     }
-    ParseLeaderResult parseLeaderResult = SearchExpressionParser.parseLeaderSearchExpression(searchParameters.getLeaderSearchExpression());
-    ParseFieldsResult parseFieldsResult = SearchExpressionParser.parseFieldsSearchExpression(searchParameters.getFieldsSearchExpression());
-    return Flowable.defer(() -> {
-      try {
-        return recordDao.streamMarcRecordIds(parseLeaderResult, parseFieldsResult, searchParameters, tenantId);
-      } catch (JSQLParserException e) {
-        return Flowable.error(new RuntimeException("Error parsing expression", e));
-      }
-    });
+    try {
+      ParseLeaderResult parseLeaderResult = SearchExpressionParser.parseLeaderSearchExpression(searchParameters.getLeaderSearchExpression());
+      ParseFieldsResult parseFieldsResult = SearchExpressionParser.parseFieldsSearchExpression(searchParameters.getFieldsSearchExpression());
+      return recordDao.streamMarcRecordIds(parseLeaderResult, parseFieldsResult, searchParameters, tenantId,
+        destination);
+    } catch (IllegalArgumentException e) {
+      // the search expressions are not valid
+      return Future.failedFuture(new BadRequestException(e.getMessage(), e));
+    } catch (BadRequestException e) {
+      return Future.failedFuture(e);
+    } catch (JSQLParserException e) {
+      return Future.failedFuture(new RuntimeException("Error parsing expression", e));
+    }
   }
 
   @Override
@@ -385,7 +391,8 @@ public class RecordServiceImpl implements RecordService {
   }
 
   @Override
-  public Future<Optional<SourceRecord>> getSourceRecordById(String id, IdType idType, RecordState state, String tenantId) {
+  public Future<Optional<SourceRecord>> getSourceRecordById(String id, IdType idType, Record.State state,
+                                                            String tenantId) {
     return recordDao.getSourceRecordByExternalId(id, idType, state, tenantId);
   }
 
@@ -455,7 +462,7 @@ public class RecordServiceImpl implements RecordService {
   }
 
   @Override
-  public Future<Void> updateRecordsState(String matchedId, RecordState state, RecordType recordType, String tenantId) {
+  public Future<Void> updateRecordsState(String matchedId, Record.State state, RecordType recordType, String tenantId) {
     return recordDao.updateRecordsState(matchedId, state, recordType, tenantId);
   }
 
@@ -538,7 +545,7 @@ public class RecordServiceImpl implements RecordService {
   }
 
   private void setMatchedIdFromExistingSourceRecord(QueryExecutor queryExecutor, Record rec, Promise<Record> promise, String externalId, IdType idType) {
-    recordDao.getSourceRecordByExternalId(queryExecutor, externalId, idType, RecordState.ACTUAL)
+    recordDao.getSourceRecordByExternalId(queryExecutor, externalId, idType, Record.State.ACTUAL)
       .onComplete(ar -> {
         if (ar.succeeded()) {
           Optional<SourceRecord> sourceRecord = ar.result();

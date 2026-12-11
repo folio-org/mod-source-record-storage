@@ -1,29 +1,27 @@
 package org.folio.dao.util;
 
-import static org.folio.rest.jooq.Tables.ERROR_RECORDS_LB;
-
-import java.util.Objects;
-import java.util.Optional;
-import java.util.UUID;
-
-import org.apache.commons.lang3.StringUtils;
-import org.folio.dao.util.executor.QueryExecutor;
-import org.folio.rest.jaxrs.model.ErrorRecord;
-import org.folio.rest.jooq.tables.records.ErrorRecordsLbRecord;
+import static org.folio.dao.sql.SqlValues.uuidOrNull;
+import static org.folio.dao.table.ErrorRecordsTable.CONTENT;
+import static org.folio.dao.table.ErrorRecordsTable.DESCRIPTION;
+import static org.folio.dao.table.ErrorRecordsTable.ID;
+import static org.folio.dao.table.ErrorRecordsTable.TABLE;
 
 import io.vertx.core.Future;
 import io.vertx.core.json.JsonObject;
 import io.vertx.sqlclient.Row;
 import io.vertx.sqlclient.RowSet;
-import org.jooq.Record;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import org.folio.dao.sql.ColumnValues;
+import org.folio.dao.sql.Sql;
+import org.folio.dao.util.executor.QueryExecutor;
+import org.folio.rest.jaxrs.model.ErrorRecord;
 
 /**
  * Utility class for managing {@link ErrorRecord}
  */
 public final class ErrorRecordDaoUtil {
-
-  private static final String ID = "id";
-  private static final String DESCRIPTION = "description";
 
   public static final String ERROR_RECORD_CONTENT = "error_record_content";
 
@@ -37,8 +35,7 @@ public final class ErrorRecordDaoUtil {
    * @return future with optional ErrorRecord
    */
   public static Future<Optional<ErrorRecord>> findById(QueryExecutor queryExecutor, String id) {
-    return queryExecutor.execute(dsl -> dsl.selectFrom(ERROR_RECORDS_LB)
-        .where(ERROR_RECORDS_LB.ID.eq(UUID.fromString(id))))
+    return queryExecutor.execute(Sql.of("SELECT * FROM " + TABLE + " WHERE " + ID + " = ?", UUID.fromString(id)))
       .map(ErrorRecordDaoUtil::toSingleOptionalErrorRecord);
   }
 
@@ -50,13 +47,33 @@ public final class ErrorRecordDaoUtil {
    * @return future with updated ErrorRecord
    */
   public static Future<ErrorRecord> save(QueryExecutor queryExecutor, ErrorRecord errorRecord) {
-    ErrorRecordsLbRecord dbRecord = toDatabaseErrorRecord(errorRecord);
-    return queryExecutor.execute(dsl -> dsl.insertInto(ERROR_RECORDS_LB)
-        .set(dbRecord)
-        .onDuplicateKeyUpdate()
-        .set(dbRecord)
-        .returning())
+    return queryExecutor.execute(toColumnValues(errorRecord, false).toUpsert(TABLE, ID).append(" RETURNING *"))
       .map(ErrorRecordDaoUtil::toSingleErrorRecord);
+  }
+
+  /**
+   * Statement that inserts the error record, or updates its content and description when an error record
+   * with its id exists. The SQL is the same for every error record, so a list of them can be sent as one batch.
+   *
+   * @param errorRecord error record
+   * @return upsert statement
+   */
+  public static Sql toUpsert(ErrorRecord errorRecord) {
+    return toColumnValues(errorRecord, true).toUpsert(TABLE, ID);
+  }
+
+  /**
+   * @param withNullContent whether a null content is written; when it is not, a conflicting error record
+   *                        keeps its content
+   */
+  private static ColumnValues toColumnValues(ErrorRecord errorRecord, boolean withNullContent) {
+    ColumnValues values = ColumnValues.withNulls()
+      .set(ID, uuidOrNull(errorRecord.getId()));
+    String content = toContent(errorRecord.getContent());
+    if (withNullContent || content != null) {
+      values.set(CONTENT, content);
+    }
+    return values.set(DESCRIPTION, errorRecord.getDescription());
   }
 
   /**
@@ -67,9 +84,9 @@ public final class ErrorRecordDaoUtil {
    */
   public static ErrorRecord toErrorRecord(Row row) {
     return new ErrorRecord()
-      .withId(row.getUUID(ERROR_RECORDS_LB.ID.getName()).toString())
-      .withContent(row.getString(ERROR_RECORDS_LB.CONTENT.getName()))
-      .withDescription(row.getString(ERROR_RECORDS_LB.DESCRIPTION.getName()));
+      .withId(row.getUUID(ID).toString())
+      .withContent(row.getString(CONTENT))
+      .withDescription(row.getString(DESCRIPTION));
   }
 
   /**
@@ -90,56 +107,23 @@ public final class ErrorRecordDaoUtil {
   }
 
   /**
-   * Convert database query result {@link Row} to {@link ErrorRecord}
+   * Convert database query result {@link Row} to {@link Optional} {@link ErrorRecord}
    *
-   * @param dbRecord query result record
-   * @return ErrorRecord
-   */
-  public static ErrorRecord toJoinedErrorRecord(Record dbRecord) {
-    ErrorRecord errorRecord = new ErrorRecord();
-    UUID id = dbRecord.get(ERROR_RECORDS_LB.ID);
-    if (Objects.nonNull(id)) {
-      errorRecord.withId(id.toString());
-    }
-    return errorRecord
-      .withContent(dbRecord.get(ERROR_RECORD_CONTENT, String.class))
-      .withDescription(dbRecord.get(ERROR_RECORDS_LB.DESCRIPTION));
-  }
-
-  /**
-   * Convert database query result {@link RowSet} to {@link Optional} {@link ErrorRecord}
-   *
-   * @param rowSet query result row set
+   * @param rowSet query row set
    * @return optional ErrorRecord
    */
   public static Optional<ErrorRecord> toSingleOptionalErrorRecord(RowSet<Row> rowSet) {
     return rowSet.size() == 0 ? Optional.empty() : Optional.of(toErrorRecord(rowSet.iterator().next()));
   }
 
-  /**
-   * Convert {@link ErrorRecord} to database record {@link ErrorRecordsLbRecord}
-   *
-   * @param errorRecord error record
-   * @return ErrorRecordsLbRecord
-   */
-  public static ErrorRecordsLbRecord toDatabaseErrorRecord(ErrorRecord errorRecord) {
-    ErrorRecordsLbRecord dbRecord = new ErrorRecordsLbRecord();
-    if (StringUtils.isNotEmpty(errorRecord.getId())) {
-      dbRecord.setId(UUID.fromString(errorRecord.getId()));
+  private static String toContent(Object content) {
+    if (Objects.isNull(content)) {
+      return null;
     }
-    if (Objects.nonNull(errorRecord.getContent())) {
-      if (errorRecord.getContent() instanceof String contentString) {
-        dbRecord.setContent(contentString);
-      } else {
-        dbRecord.setContent(JsonObject.mapFrom(errorRecord.getContent()).encode());
-      }
-    }
-    dbRecord.setDescription(errorRecord.getDescription());
-    return dbRecord;
+    return content instanceof String contentString ? contentString : JsonObject.mapFrom(content).encode();
   }
 
   private static ErrorRecord toSingleErrorRecord(RowSet<Row> rows) {
     return toErrorRecord(rows.iterator().next());
   }
-
 }

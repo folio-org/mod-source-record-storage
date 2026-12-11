@@ -1,7 +1,11 @@
 package org.folio.services;
 
 import static java.util.Comparator.comparing;
-import static org.folio.rest.jooq.Tables.RECORDS_LB;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.folio.dao.QueryTestUtil.recordFilter;
+import static org.folio.dao.table.RecordsTable.CREATED_DATE;
+import static org.folio.dao.table.RecordsTable.MATCHED_ID;
+import static org.folio.dao.table.RecordsTable.qualified;
 import static org.folio.services.RecordServiceImpl.INDICATOR;
 import static org.folio.services.RecordServiceImpl.SUBFIELD_S;
 import static org.folio.services.RecordServiceImpl.UPDATE_RECORD_DUPLICATE_EXCEPTION;
@@ -9,6 +13,7 @@ import static org.folio.services.util.AdditionalFieldsUtil.TAG_999;
 import static org.folio.services.util.AdditionalFieldsUtil.getFieldFromMarcRecord;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -20,28 +25,33 @@ import static org.mockito.Mockito.verify;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.reactivex.Flowable;
 import io.vertx.core.CompositeFuture;
 import io.vertx.core.Future;
+import io.vertx.core.json.Json;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import io.vertx.junit5.VertxTestContext;
 import java.io.IOException;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import javax.ws.rs.BadRequestException;
 import javax.ws.rs.NotFoundException;
+import org.folio.CollectingWriteStream;
 import org.folio.TestMocks;
 import org.folio.TestUtil;
 import org.folio.dao.RecordDao;
 import org.folio.dao.RecordDaoImpl;
+import org.folio.dao.RecordFilter;
+import org.folio.dao.RecordSort;
+import org.folio.dao.sql.SqlCondition;
+import org.folio.dao.util.FormatRecordException;
 import org.folio.dao.util.IdType;
 import org.folio.dao.util.MarcUtil;
 import org.folio.dao.util.ParsedRecordDaoUtil;
@@ -66,17 +76,13 @@ import org.folio.rest.jaxrs.model.RecordsBatchResponse;
 import org.folio.rest.jaxrs.model.Snapshot;
 import org.folio.rest.jaxrs.model.SourceRecord;
 import org.folio.rest.jaxrs.model.StrippedParsedRecord;
-import org.folio.rest.jooq.enums.RecordState;
 import org.folio.services.caches.ConsortiumConfigurationCache;
 import org.folio.services.domainevent.RecordDomainEventPublisher;
 import org.folio.services.exceptions.DuplicateRecordException;
 import org.folio.services.exceptions.RecordOptimisticLockingException;
-import org.jooq.Condition;
-import org.jooq.OrderField;
-import org.jooq.SortOrder;
-import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -86,26 +92,29 @@ import org.mockito.junit.jupiter.MockitoExtension;
 @ExtendWith(MockitoExtension.class)
 public class RecordServiceTest extends AbstractLBServiceTest {
 
+  private static final String STREAMED_SNAPSHOT_ID = "ee561342-3098-47a8-ab6e-0f3eba120b04";
+  /**
+   * More streams than the connections of the pool of a tenant.
+   */
+  private static final int MORE_STREAMS_THAN_CONNECTIONS = 25;
+
   private static final String MARC_BIB_RECORD_SNAPSHOT_ID = "d787a937-cc4b-49b3-85ef-35bcd643c689";
   private static final String MARC_AUTHORITY_RECORD_SNAPSHOT_ID = "ee561342-3098-47a8-ab6e-0f3eba120b04";
   private static final String HR_ID = "inst00007";
-
+  private static RawRecord rawRecord;
+  private static ParsedRecord marcRecord;
   @Mock
   private RecordDomainEventPublisher recordDomainEventPublisher;
   @Mock
   private ConsortiumConfigurationCache consortiumConfigurationCache;
-
   private RecordDao recordDao;
-
   private RecordService recordService;
-
-  private static RawRecord rawRecord;
-  private static ParsedRecord marcRecord;
 
   @BeforeEach
   void setUp(VertxTestContext testContext) throws IOException {
     rawRecord = new RawRecord()
-      .withContent(new ObjectMapper().readValue(TestUtil.readFileFromPath(RAW_MARC_RECORD_CONTENT_SAMPLE_PATH), String.class));
+      .withContent(
+        new ObjectMapper().readValue(TestUtil.readFileFromPath(RAW_MARC_RECORD_CONTENT_SAMPLE_PATH), String.class));
     marcRecord = new ParsedRecord()
       .withContent(TestUtil.readFileFromPath(PARSED_MARC_RECORD_CONTENT_SAMPLE_PATH));
     recordDao = new RecordDaoImpl(postgresClientFactory, recordDomainEventPublisher);
@@ -129,10 +138,9 @@ public class RecordServiceTest extends AbstractLBServiceTest {
     saveRecords(recordCollection.getRecords()).onComplete(batch -> {
       assertTrue(batch.succeeded());
       String snapshotId = "ee561342-3098-47a8-ab6e-0f3eba120b04";
-      Condition condition = RECORDS_LB.SNAPSHOT_ID.eq(UUID.fromString(snapshotId));
-      List<OrderField<?>> orderFields = new ArrayList<>();
-      orderFields.add(RECORDS_LB.ORDER.sort(SortOrder.ASC));
-      recordService.getRecords(condition, RecordType.MARC_BIB, orderFields, 1, 2, TENANT_ID).onComplete(get -> {
+      RecordFilter filter = RecordFilter.all().withSnapshotId(snapshotId);
+      RecordSort sort = RecordSort.parse(List.of("order,ASC"), false);
+      recordService.getRecords(filter, RecordType.MARC_BIB, sort, 1, 2, TENANT_ID).onComplete(get -> {
         assertTrue(get.succeeded());
         List<Record> expected = records.stream()
           .filter(r -> r.getRecordType().equals(Record.RecordType.MARC_BIB))
@@ -220,7 +228,8 @@ public class RecordServiceTest extends AbstractLBServiceTest {
   }
 
   @Test
-  void shouldFetchActualAndDeletedBibRecordsWithOneFieldByExternalIdWhenIncludeDeletedExists(VertxTestContext testContext) {
+  void shouldFetchActualAndDeletedBibRecordsWithOneFieldByExternalIdWhenIncludeDeletedExists(
+    VertxTestContext testContext) {
     List<Record> records = TestMocks.getRecords();
     records.get(3).setDeleted(true);
     records.get(3).setState(State.DELETED);
@@ -234,7 +243,9 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         testContext.failNow(batch.cause());
       }
 
-      Set<String> externalIds = Set.of("3c4ae3f3-b460-4a89-a2f9-78ce3145e4fc","6b4ae089-e1ee-431f-af83-e1133f8e3da0", "1b74ab75-9f41-4837-8662-a1d99118008d", "c1d3be12-ecec-4fab-9237-baf728575185", "8be05cf5-fb4f-4752-8094-8e179d08fb99");
+      Set<String> externalIds = Set.of("3c4ae3f3-b460-4a89-a2f9-78ce3145e4fc", "6b4ae089-e1ee-431f-af83-e1133f8e3da0",
+        "1b74ab75-9f41-4837-8662-a1d99118008d", "c1d3be12-ecec-4fab-9237-baf728575185",
+        "8be05cf5-fb4f-4752-8094-8e179d08fb99");
       List<FieldRange> data = List.of(
         new FieldRange().withFrom("001").withTo("001"),
         new FieldRange().withFrom("007").withTo("007")
@@ -242,7 +253,9 @@ public class RecordServiceTest extends AbstractLBServiceTest {
 
       Conditions conditions = new Conditions()
         .withIdType(IdType.INSTANCE.name())
-        .withIds(List.of("3c4ae3f3-b460-4a89-a2f9-78ce3145e4fc", "6b4ae089-e1ee-431f-af83-e1133f8e3da0", "1b74ab75-9f41-4837-8662-a1d99118008d", "c1d3be12-ecec-4fab-9237-baf728575185", "8be05cf5-fb4f-4752-8094-8e179d08fb99"));
+        .withIds(List.of("3c4ae3f3-b460-4a89-a2f9-78ce3145e4fc", "6b4ae089-e1ee-431f-af83-e1133f8e3da0",
+          "1b74ab75-9f41-4837-8662-a1d99118008d", "c1d3be12-ecec-4fab-9237-baf728575185",
+          "8be05cf5-fb4f-4752-8094-8e179d08fb99"));
       FetchParsedRecordsBatchRequest batchRequest = new FetchParsedRecordsBatchRequest()
         .withRecordType(FetchParsedRecordsBatchRequest.RecordType.MARC_BIB)
         .withConditions(conditions)
@@ -278,7 +291,9 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         testContext.failNow(batch.cause());
       }
 
-      Set<String> externalIds = Set.of("3c4ae3f3-b460-4a89-a2f9-78ce3145e4fc","6b4ae089-e1ee-431f-af83-e1133f8e3da0", "1b74ab75-9f41-4837-8662-a1d99118008d", "c1d3be12-ecec-4fab-9237-baf728575185", "8be05cf5-fb4f-4752-8094-8e179d08fb99");
+      Set<String> externalIds = Set.of("3c4ae3f3-b460-4a89-a2f9-78ce3145e4fc", "6b4ae089-e1ee-431f-af83-e1133f8e3da0",
+        "1b74ab75-9f41-4837-8662-a1d99118008d", "c1d3be12-ecec-4fab-9237-baf728575185",
+        "8be05cf5-fb4f-4752-8094-8e179d08fb99");
       List<FieldRange> data = List.of(
         new FieldRange().withFrom("001").withTo("001"),
         new FieldRange().withFrom("007").withTo("007")
@@ -286,7 +301,9 @@ public class RecordServiceTest extends AbstractLBServiceTest {
 
       Conditions conditions = new Conditions()
         .withIdType(IdType.INSTANCE.name())
-        .withIds(List.of("3c4ae3f3-b460-4a89-a2f9-78ce3145e4fc", "6b4ae089-e1ee-431f-af83-e1133f8e3da0", "1b74ab75-9f41-4837-8662-a1d99118008d", "c1d3be12-ecec-4fab-9237-baf728575185", "8be05cf5-fb4f-4752-8094-8e179d08fb99"));
+        .withIds(List.of("3c4ae3f3-b460-4a89-a2f9-78ce3145e4fc", "6b4ae089-e1ee-431f-af83-e1133f8e3da0",
+          "1b74ab75-9f41-4837-8662-a1d99118008d", "c1d3be12-ecec-4fab-9237-baf728575185",
+          "8be05cf5-fb4f-4752-8094-8e179d08fb99"));
       FetchParsedRecordsBatchRequest batchRequest = new FetchParsedRecordsBatchRequest()
         .withRecordType(FetchParsedRecordsBatchRequest.RecordType.MARC_BIB)
         .withConditions(conditions)
@@ -308,7 +325,8 @@ public class RecordServiceTest extends AbstractLBServiceTest {
   }
 
   @Test
-  void shouldFetchActualAndDeletedBibRecordsWithOneFieldByExternalIdWhenIncludeDeletedFalse(VertxTestContext testContext) {
+  void shouldFetchActualAndDeletedBibRecordsWithOneFieldByExternalIdWhenIncludeDeletedFalse(
+    VertxTestContext testContext) {
     List<Record> records = TestMocks.getRecords();
     records.get(3).setDeleted(true);
     records.get(3).setState(State.DELETED);
@@ -322,7 +340,9 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         testContext.failNow(batch.cause());
       }
 
-      Set<String> externalIds = Set.of("3c4ae3f3-b460-4a89-a2f9-78ce3145e4fc","6b4ae089-e1ee-431f-af83-e1133f8e3da0", "1b74ab75-9f41-4837-8662-a1d99118008d", "c1d3be12-ecec-4fab-9237-baf728575185", "8be05cf5-fb4f-4752-8094-8e179d08fb99");
+      Set<String> externalIds = Set.of("3c4ae3f3-b460-4a89-a2f9-78ce3145e4fc", "6b4ae089-e1ee-431f-af83-e1133f8e3da0",
+        "1b74ab75-9f41-4837-8662-a1d99118008d", "c1d3be12-ecec-4fab-9237-baf728575185",
+        "8be05cf5-fb4f-4752-8094-8e179d08fb99");
       List<FieldRange> data = List.of(
         new FieldRange().withFrom("001").withTo("001"),
         new FieldRange().withFrom("007").withTo("007")
@@ -330,7 +350,9 @@ public class RecordServiceTest extends AbstractLBServiceTest {
 
       Conditions conditions = new Conditions()
         .withIdType(IdType.INSTANCE.name())
-        .withIds(List.of("3c4ae3f3-b460-4a89-a2f9-78ce3145e4fc", "6b4ae089-e1ee-431f-af83-e1133f8e3da0", "1b74ab75-9f41-4837-8662-a1d99118008d", "c1d3be12-ecec-4fab-9237-baf728575185", "8be05cf5-fb4f-4752-8094-8e179d08fb99"));
+        .withIds(List.of("3c4ae3f3-b460-4a89-a2f9-78ce3145e4fc", "6b4ae089-e1ee-431f-af83-e1133f8e3da0",
+          "1b74ab75-9f41-4837-8662-a1d99118008d", "c1d3be12-ecec-4fab-9237-baf728575185",
+          "8be05cf5-fb4f-4752-8094-8e179d08fb99"));
       FetchParsedRecordsBatchRequest batchRequest = new FetchParsedRecordsBatchRequest()
         .withRecordType(FetchParsedRecordsBatchRequest.RecordType.MARC_BIB)
         .withConditions(conditions)
@@ -366,102 +388,77 @@ public class RecordServiceTest extends AbstractLBServiceTest {
 
   @Test
   void shouldGetEdifactRecordsBySnapshotId(VertxTestContext testContext) {
-    getRecordsBySnapshotId(testContext, "dcd898af-03bb-4b12-b8a6-f6a02e86459b", RecordType.EDIFACT, Record.RecordType.EDIFACT);
+    getRecordsBySnapshotId(testContext, "dcd898af-03bb-4b12-b8a6-f6a02e86459b", RecordType.EDIFACT,
+      Record.RecordType.EDIFACT);
   }
 
+  @DisplayName("should stream the MARC bib records of a snapshot when they are requested by snapshot id")
   @Test
-  void shouldStreamMarcBibRecordsBySnapshotId(VertxTestContext testContext) {
-    List<Record> records = TestMocks.getRecords();
-    RecordCollection recordCollection = new RecordCollection()
-      .withRecords(records)
-      .withTotalRecords(records.size());
-    saveRecords(recordCollection.getRecords()).onComplete(batch -> {
-      if (batch.failed()) {
-        testContext.failNow(batch.cause());
-      }
-      String snapshotId = "ee561342-3098-47a8-ab6e-0f3eba120b04";
-      Condition condition = RECORDS_LB.SNAPSHOT_ID.eq(UUID.fromString(snapshotId));
-      List<OrderField<?>> orderFields = new ArrayList<>();
-      orderFields.add(RECORDS_LB.ORDER.sort(SortOrder.ASC));
-      Flowable<Record> flowable = recordService.streamRecords(condition, RecordType.MARC_BIB, orderFields, 0, 10, TENANT_ID);
-
-      List<Record> expected = records.stream()
-        .filter(r -> r.getRecordType().equals(Record.RecordType.MARC_BIB))
-        .filter(r -> r.getSnapshotId().equals(snapshotId))
-        .sorted(comparing(Record::getOrder))
-        .toList();
-
-      List<Record> actual = new ArrayList<>();
-      flowable.doFinally(() -> {
-
-          assertEquals(expected.size(), actual.size());
-          compareRecords(expected.get(0), actual.get(0));
-          compareRecords(expected.get(1), actual.get(1));
-          compareRecords(expected.get(2), actual.get(2));
-
-          testContext.completeNow();
-
-        }).collect(() -> actual, List::add)
-        .subscribe();
-    });
+  void shouldStreamMarcBibRecords_whenRequestedBySnapshotId(VertxTestContext testContext) {
+    streamRecordsBySnapshotId(testContext, STREAMED_SNAPSHOT_ID, RecordType.MARC_BIB, Record.RecordType.MARC_BIB);
   }
 
+  @DisplayName("should fail the stream without ending the destination when a write fails")
   @Test
-  void shouldCloseStreamRecordsTransactionWhenSubscriberCancels(VertxTestContext testContext) {
-    List<Record> records = TestMocks.getRecords();
-    RecordCollection recordCollection = new RecordCollection()
-      .withRecords(records)
-      .withTotalRecords(records.size());
-    saveRecords(recordCollection.getRecords()).onComplete(batch -> {
-      if (batch.failed()) {
-        testContext.failNow(batch.cause());
-        return;
-      }
-      String snapshotId = "ee561342-3098-47a8-ab6e-0f3eba120b04";
-      Condition condition = RECORDS_LB.SNAPSHOT_ID.eq(UUID.fromString(snapshotId));
-      List<OrderField<?>> orderFields = new ArrayList<>();
-      orderFields.add(RECORDS_LB.ORDER.sort(SortOrder.ASC));
+  void shouldFailStreamWithoutEndingDestination_whenWriteFails(VertxTestContext testContext) {
+    // arrange
+    RecordFilter filter = RecordFilter.all().withSnapshotId(STREAMED_SNAPSHOT_ID);
+    RecordSort sort = RecordSort.parse(List.of("order,ASC"), false);
+    CollectingWriteStream<Record> destination = CollectingWriteStream.failingAfter(1);
 
-      List<Record> expected = records.stream()
-        .filter(r -> r.getRecordType().equals(Record.RecordType.MARC_BIB))
-        .filter(r -> r.getSnapshotId().equals(snapshotId))
-        .sorted(comparing(Record::getOrder))
-        .toList();
+    // act
+    var result = saveRecords(TestMocks.getRecords())
+      .compose(saved -> recordService.streamRecords(filter, RecordType.MARC_BIB, sort, 0, 10, TENANT_ID, destination));
 
-      Flowable.range(0, 25)
-        .concatMapSingle(ignored -> recordService
-          .streamRecords(condition, RecordType.MARC_BIB, orderFields, 0, 10, TENANT_ID)
-          .firstOrError())
-        .ignoreElements()
-        .andThen(recordService
-          .streamRecords(condition, RecordType.MARC_BIB, orderFields, 0, 10, TENANT_ID)
-          .toList())
-        .subscribe(actual -> {
-          assertEquals(expected.size(), actual.size());
-          compareRecords(expected.get(0), actual.get(0));
-          compareRecords(expected.get(1), actual.get(1));
-          compareRecords(expected.get(2), actual.get(2));
-          testContext.completeNow();
-        }, testContext::failNow);
-    });
+    // assert
+    result.onComplete(testContext.failing(error -> testContext.verify(() -> {
+      assertThat(destination.items()).hasSize(1);
+      assertThat(destination.ended()).isFalse();
+      testContext.completeNow();
+    })));
   }
 
+  @DisplayName("should release the connection of a stream when a write fails")
   @Test
-  void shouldRollbackAndCloseWhenStreamRecordsQueryFails(VertxTestContext testContext) {
-    Condition badCondition = DSL.field("nonexistent_column").eq("value");
-    List<OrderField<?>> orderFields = new ArrayList<>();
-    orderFields.add(RECORDS_LB.ORDER.sort(SortOrder.ASC));
+  void shouldReleaseStreamConnection_whenWriteFails(VertxTestContext testContext) {
+    // arrange
+    RecordFilter filter = RecordFilter.all().withSnapshotId(STREAMED_SNAPSHOT_ID);
+    RecordSort sort = RecordSort.parse(List.of("order,ASC"), false);
+    CollectingWriteStream<Record> destination = CollectingWriteStream.collecting();
 
-    Flowable.range(0, 5)
-      .concatMapCompletable(ignored -> recordService
-        .streamRecords(badCondition, RecordType.MARC_BIB, orderFields, 0, 10, TENANT_ID)
-        .ignoreElements()
-        .onErrorComplete())
-      .andThen(recordService
-        .streamRecords(RECORDS_LB.SNAPSHOT_ID.eq(UUID.fromString("ee561342-3098-47a8-ab6e-0f3eba120b04")),
-          RecordType.MARC_BIB, orderFields, 0, 10, TENANT_ID)
-        .ignoreElements())
-      .subscribe(testContext::completeNow, testContext::failNow);
+    // act: a stream that kept its connection after its failure would leave no connection for the last one
+    var result = saveRecords(TestMocks.getRecords())
+      .compose(saved -> streamInSequence(MORE_STREAMS_THAN_CONNECTIONS, () -> recordService
+        .streamRecords(filter, RecordType.MARC_BIB, sort, 0, 10, TENANT_ID, CollectingWriteStream.failingAfter(1))))
+      .compose(v -> recordService.streamRecords(filter, RecordType.MARC_BIB, sort, 0, 10, TENANT_ID, destination));
+
+    // assert
+    result.onComplete(testContext.succeeding(v -> testContext.verify(() -> {
+      assertThat(destination.items()).hasSize(marcBibRecordsOfStreamedSnapshot().size());
+      assertThat(destination.ended()).isTrue();
+      testContext.completeNow();
+    })));
+  }
+
+  @DisplayName("should release the connection of a stream when its query fails")
+  @Test
+  void shouldReleaseStreamConnection_whenQueryFails(VertxTestContext testContext) {
+    // arrange
+    RecordFilter badFilter = recordFilter(SqlCondition.of("nonexistent_column = ?", "value"));
+    RecordFilter filter = RecordFilter.all().withSnapshotId(STREAMED_SNAPSHOT_ID);
+    RecordSort sort = RecordSort.parse(List.of("order,ASC"), false);
+    CollectingWriteStream<Record> destination = CollectingWriteStream.collecting();
+
+    // act: a stream that kept its connection after its failure would leave no connection for the last one
+    var result = streamInSequence(MORE_STREAMS_THAN_CONNECTIONS, () -> recordService
+      .streamRecords(badFilter, RecordType.MARC_BIB, sort, 0, 10, TENANT_ID, CollectingWriteStream.collecting()))
+      .compose(v -> recordService.streamRecords(filter, RecordType.MARC_BIB, sort, 0, 10, TENANT_ID, destination));
+
+    // assert
+    result.onComplete(testContext.succeeding(v -> testContext.verify(() -> {
+      assertThat(destination.ended()).isTrue();
+      testContext.completeNow();
+    })));
   }
 
   @Test
@@ -540,7 +537,8 @@ public class RecordServiceTest extends AbstractLBServiceTest {
       .withRawRecord(original.getRawRecord())
       .withParsedRecord(parsedRecord)
       .withAdditionalInfo(original.getAdditionalInfo())
-      .withExternalIdsHolder(new ExternalIdsHolder().withInstanceId(UUID.randomUUID().toString()).withInstanceHrid(HR_ID))
+      .withExternalIdsHolder(
+        new ExternalIdsHolder().withInstanceId(UUID.randomUUID().toString()).withInstanceHrid(HR_ID))
       .withMetadata(original.getMetadata());
     var okapiHeaders = Map.of(XOkapiHeaders.TENANT, TENANT_ID);
 
@@ -565,7 +563,8 @@ public class RecordServiceTest extends AbstractLBServiceTest {
   }
 
   @Test
-  void shouldFailDuringUpdateRecordGenerationIfIncomingMatchedIdNotEqualToMatchedIdFrom999field(VertxTestContext testContext) {
+  void shouldFailDuringUpdateRecordGenerationIfIncomingMatchedIdNotEqualToMatchedIdFrom999field(
+    VertxTestContext testContext) {
     String matchedId = UUID.randomUUID().toString();
     String marc999 = UUID.randomUUID().toString();
     Record original = TestMocks.getMarcBibRecord();
@@ -591,7 +590,7 @@ public class RecordServiceTest extends AbstractLBServiceTest {
 
     recordService.updateRecordGeneration(matchedId, rec, okapiHeaders).onComplete(save -> {
       assertTrue(save.failed());
-      assertTrue(save.cause() instanceof BadRequestException);
+      assertInstanceOf(BadRequestException.class, save.cause());
       recordDao.getRecordByMatchedId(matchedId, TENANT_ID).onComplete(get -> {
         if (get.failed()) {
           testContext.failNow(get.cause());
@@ -628,7 +627,7 @@ public class RecordServiceTest extends AbstractLBServiceTest {
 
     recordService.updateRecordGeneration(matchedId, rec, okapiHeaders).onComplete(save -> {
       assertTrue(save.failed());
-      assertTrue(save.cause() instanceof NotFoundException);
+      assertInstanceOf(NotFoundException.class, save.cause());
       recordDao.getRecordByMatchedId(matchedId, TENANT_ID).onComplete(get -> {
         if (get.failed()) {
           testContext.failNow(get.cause());
@@ -653,7 +652,8 @@ public class RecordServiceTest extends AbstractLBServiceTest {
       .withRawRecord(rawRecord)
       .withParsedRecord(marcRecord)
       .withAdditionalInfo(original.getAdditionalInfo())
-      .withExternalIdsHolder(new ExternalIdsHolder().withInstanceId(UUID.randomUUID().toString()).withInstanceHrid(HR_ID))
+      .withExternalIdsHolder(
+        new ExternalIdsHolder().withInstanceId(UUID.randomUUID().toString()).withInstanceHrid(HR_ID))
       .withMetadata(original.getMetadata());
 
     Snapshot snapshot = new Snapshot().withJobExecutionId(UUID.randomUUID().toString())
@@ -677,7 +677,8 @@ public class RecordServiceTest extends AbstractLBServiceTest {
       .withRawRecord(original.getRawRecord())
       .withParsedRecord(parsedRecord)
       .withAdditionalInfo(original.getAdditionalInfo())
-      .withExternalIdsHolder(new ExternalIdsHolder().withInstanceId(UUID.randomUUID().toString()).withInstanceHrid(HR_ID))
+      .withExternalIdsHolder(
+        new ExternalIdsHolder().withInstanceId(UUID.randomUUID().toString()).withInstanceHrid(HR_ID))
       .withMetadata(original.getMetadata());
     var okapiHeaders = Map.of(XOkapiHeaders.TENANT, TENANT_ID);
 
@@ -694,11 +695,12 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         if (snapshotSaved.failed()) {
           testContext.failNow(snapshotSaved.cause());
         }
-        recordService.updateRecordGeneration(matchedId, recordToUpdateGeneration, okapiHeaders).onComplete(recordToUpdateGenerationSaved -> {
-          assertTrue(recordToUpdateGenerationSaved.failed());
-          assertTrue(recordToUpdateGenerationSaved.cause() instanceof BadRequestException);
-          testContext.completeNow();
-        });
+        recordService.updateRecordGeneration(matchedId, recordToUpdateGeneration, okapiHeaders)
+          .onComplete(recordToUpdateGenerationSaved -> {
+            assertTrue(recordToUpdateGenerationSaved.failed());
+            assertInstanceOf(BadRequestException.class, recordToUpdateGenerationSaved.cause());
+            testContext.completeNow();
+          });
       });
     });
   }
@@ -717,14 +719,15 @@ public class RecordServiceTest extends AbstractLBServiceTest {
       .withRawRecord(rawRecord)
       .withParsedRecord(marcRecord)
       .withAdditionalInfo(original.getAdditionalInfo())
-      .withExternalIdsHolder(new ExternalIdsHolder().withInstanceId(UUID.randomUUID().toString()).withInstanceHrid(HR_ID))
+      .withExternalIdsHolder(
+        new ExternalIdsHolder().withInstanceId(UUID.randomUUID().toString()).withInstanceHrid(HR_ID))
       .withMetadata(original.getMetadata());
 
     Snapshot snapshot = new Snapshot().withJobExecutionId(UUID.randomUUID().toString())
-    // calculateGeneration counts only records whose snapshot was updated before this snapshot started
-    // processing. The existing snapshot's updated_date is the database current_timestamp (microseconds),
-    // set just before, while new Date() is truncated to milliseconds, so both can fall into the same
-    // millisecond and the record would get generation 0, colliding with the existing one.
+      // calculateGeneration counts only records whose snapshot was updated before this snapshot started
+      // processing. The existing snapshot's updated_date is the database current_timestamp (microseconds),
+      // set just before, while new Date() is truncated to milliseconds, so both can fall into the same
+      // millisecond and the record would get generation 0, colliding with the existing one.
       .withProcessingStartedDate(Date.from(OffsetDateTime.now().plusSeconds(1).toInstant()))
       .withStatus(Snapshot.Status.PROCESSING_IN_PROGRESS);
 
@@ -744,7 +747,8 @@ public class RecordServiceTest extends AbstractLBServiceTest {
       .withRawRecord(original.getRawRecord())
       .withParsedRecord(parsedRecord)
       .withAdditionalInfo(original.getAdditionalInfo())
-      .withExternalIdsHolder(new ExternalIdsHolder().withInstanceId(UUID.randomUUID().toString()).withInstanceHrid(HR_ID))
+      .withExternalIdsHolder(
+        new ExternalIdsHolder().withInstanceId(UUID.randomUUID().toString()).withInstanceHrid(HR_ID))
       .withMetadata(original.getMetadata());
     var okapiHeaders = Map.of(XOkapiHeaders.TENANT, TENANT_ID);
 
@@ -796,7 +800,8 @@ public class RecordServiceTest extends AbstractLBServiceTest {
   }
 
   @Test
-  void shouldFailUpdateRecordGenerationIfAnotherIncomingRecordOfSameJobAlreadyUpdatedRecord(VertxTestContext testContext) {
+  void shouldFailUpdateRecordGenerationIfAnotherIncomingRecordOfSameJobAlreadyUpdatedRecord(
+    VertxTestContext testContext) {
     String matchedId = UUID.randomUUID().toString();
     Record existingRecord = buildRecordToUpdateGeneration(matchedId, TestMocks.getMarcBibRecord().getSnapshotId(), null)
       .withId(matchedId);
@@ -816,7 +821,7 @@ public class RecordServiceTest extends AbstractLBServiceTest {
 
         recordService.updateRecordGeneration(matchedId, secondIncomingRecord, okapiHeaders).onComplete(secondUpdate -> {
           assertTrue(secondUpdate.failed());
-          assertTrue(secondUpdate.cause() instanceof BadRequestException);
+          assertInstanceOf(BadRequestException.class, secondUpdate.cause());
           assertEquals(UPDATE_RECORD_DUPLICATE_EXCEPTION, secondUpdate.cause().getMessage());
           recordDao.getRecordByMatchedId(matchedId, TENANT_ID).onComplete(testContext.succeeding(get -> {
             assertTrue(get.isPresent());
@@ -860,14 +865,16 @@ public class RecordServiceTest extends AbstractLBServiceTest {
   }
 
   @Test
-  void shouldFailSaveRecordWithOptimisticLockingError_whenRecordWasModifiedByAnotherProcess(VertxTestContext testContext) {
+  void shouldFailSaveRecordWithOptimisticLockingError_whenRecordWasModifiedByAnotherProcess(
+    VertxTestContext testContext) {
     // given: record generation 1 was saved by another process (e.g. quickMARC) after the import job matched generation 0
     String matchedId = UUID.randomUUID().toString();
     Record existingRecord = buildRecordToUpdateGeneration(matchedId, TestMocks.getMarcBibRecord().getSnapshotId(), null)
       .withId(matchedId);
     Snapshot anotherProcessSnapshot = buildInProgressSnapshot();
     Snapshot importJobSnapshot = buildInProgressSnapshot();
-    Record anotherProcessRecord = buildRecordToUpdateGeneration(matchedId, anotherProcessSnapshot.getJobExecutionId(), 1);
+    Record anotherProcessRecord =
+      buildRecordToUpdateGeneration(matchedId, anotherProcessSnapshot.getJobExecutionId(), 1);
     Record importJobRecord = buildRecordToUpdateGeneration(matchedId, importJobSnapshot.getJobExecutionId(), 1);
     var okapiHeaders = Map.of(XOkapiHeaders.TENANT, TENANT_ID);
 
@@ -878,16 +885,18 @@ public class RecordServiceTest extends AbstractLBServiceTest {
       .onComplete(testContext.succeeding(anotherProcessSaved ->
 
         // when: the import job saves the generation it calculated from the previously matched record
-        recordService.saveRecord(importJobRecord, okapiHeaders).onComplete(testContext.failing(throwable -> testContext.verify(() -> {
+        recordService.saveRecord(importJobRecord, okapiHeaders)
+          .onComplete(testContext.failing(throwable -> testContext.verify(() -> {
 
-          // then: the conflict is reported as optimistic locking error and the concurrent change is preserved
-          assertEquals(RecordOptimisticLockingException.class, throwable.getClass());
-          assertTrue(throwable.getMessage().startsWith("Optimistic locking"));
-          recordDao.getRecordByMatchedId(matchedId, TENANT_ID).onComplete(testContext.succeeding(actual -> testContext.verify(() -> {
-            assertEquals(anotherProcessSaved.getId(), actual.orElseThrow().getId());
-            testContext.completeNow();
-          })));
-        })))));
+            // then: the conflict is reported as optimistic locking error and the concurrent change is preserved
+            assertEquals(RecordOptimisticLockingException.class, throwable.getClass());
+            assertTrue(throwable.getMessage().startsWith("Optimistic locking"));
+            recordDao.getRecordByMatchedId(matchedId, TENANT_ID)
+              .onComplete(testContext.succeeding(actual -> testContext.verify(() -> {
+                assertEquals(anotherProcessSaved.getId(), actual.orElseThrow().getId());
+                testContext.completeNow();
+              })));
+          })))));
   }
 
   @Test
@@ -907,16 +916,18 @@ public class RecordServiceTest extends AbstractLBServiceTest {
       .onComplete(testContext.succeeding(firstSaved ->
 
         // when
-        recordService.saveRecord(secondIncomingRecord, okapiHeaders).onComplete(testContext.failing(throwable -> testContext.verify(() -> {
+        recordService.saveRecord(secondIncomingRecord, okapiHeaders)
+          .onComplete(testContext.failing(throwable -> testContext.verify(() -> {
 
-          // then
-          assertEquals(DuplicateRecordException.class, throwable.getClass());
-          testContext.completeNow();
-        })))));
+            // then
+            assertEquals(DuplicateRecordException.class, throwable.getClass());
+            testContext.completeNow();
+          })))));
   }
 
   @Test
-  void shouldFailUpdateRecordGenerationWithOptimisticLockingError_whenRecordWasModifiedByAnotherJob(VertxTestContext testContext) {
+  void shouldFailUpdateRecordGenerationWithOptimisticLockingError_whenRecordWasModifiedByAnotherJob(
+    VertxTestContext testContext) {
     // given: record generation 1 was saved by an import job after quickMARC loaded generation 0
     String matchedId = UUID.randomUUID().toString();
     Record existingRecord = buildRecordToUpdateGeneration(matchedId, TestMocks.getMarcBibRecord().getSnapshotId(), null)
@@ -944,35 +955,6 @@ public class RecordServiceTest extends AbstractLBServiceTest {
           })))));
   }
 
-  private Snapshot buildInProgressSnapshot() {
-    return new Snapshot().withJobExecutionId(UUID.randomUUID().toString())
-      .withProcessingStartedDate(new Date())
-      .withStatus(Snapshot.Status.PROCESSING_IN_PROGRESS);
-  }
-
-  private Record buildRecordToUpdateGeneration(String matchedId, String snapshotId, Integer generation) {
-    Record original = TestMocks.getMarcBibRecord();
-    ParsedRecord parsedRecord = new ParsedRecord().withId(UUID.randomUUID().toString())
-      .withContent(new JsonObject().put("leader", "01542ccm a2200361   4500")
-        .put("fields", new JsonArray().add(new JsonObject().put("999", new JsonObject()
-          .put("subfields",
-            new JsonArray().add(new JsonObject().put("s", matchedId)))
-          .put("ind1", "f")
-          .put("ind2", "f"))).add(new JsonObject().put("001", HR_ID))).encode());
-    return new Record()
-      .withId(UUID.randomUUID().toString())
-      .withSnapshotId(snapshotId)
-      .withRecordType(original.getRecordType())
-      .withState(State.ACTUAL)
-      .withGeneration(generation)
-      .withOrder(original.getOrder())
-      .withRawRecord(original.getRawRecord())
-      .withParsedRecord(parsedRecord)
-      .withAdditionalInfo(original.getAdditionalInfo())
-      .withExternalIdsHolder(new ExternalIdsHolder().withInstanceId(UUID.randomUUID().toString()).withInstanceHrid(HR_ID))
-      .withMetadata(original.getMetadata());
-  }
-
   @Test
   void shouldUpdateRecordGenerationByMatchId(VertxTestContext testContext) {
     var mock = TestMocks.getMarcBibRecord();
@@ -985,7 +967,8 @@ public class RecordServiceTest extends AbstractLBServiceTest {
       .withRawRecord(rawRecord)
       .withParsedRecord(marcRecord)
       .withAdditionalInfo(mock.getAdditionalInfo())
-      .withExternalIdsHolder(new ExternalIdsHolder().withInstanceId(UUID.randomUUID().toString()).withInstanceHrid(HR_ID))
+      .withExternalIdsHolder(
+        new ExternalIdsHolder().withInstanceId(UUID.randomUUID().toString()).withInstanceHrid(HR_ID))
       .withMetadata(mock.getMetadata());
 
     var okapiHeaders = Map.of(XOkapiHeaders.TENANT, TENANT_ID);
@@ -1021,7 +1004,8 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         .withRawRecord(mock.getRawRecord())
         .withParsedRecord(parsedRecord)
         .withAdditionalInfo(mock.getAdditionalInfo())
-        .withExternalIdsHolder(new ExternalIdsHolder().withInstanceId(UUID.randomUUID().toString()).withInstanceHrid(HR_ID))
+        .withExternalIdsHolder(
+          new ExternalIdsHolder().withInstanceId(UUID.randomUUID().toString()).withInstanceHrid(HR_ID))
         .withMetadata(mock.getMetadata());
 
       SnapshotDaoUtil.save(postgresClientFactory.getQueryExecutor(TENANT_ID), snapshot).onComplete(snapshotSaved -> {
@@ -1029,29 +1013,30 @@ public class RecordServiceTest extends AbstractLBServiceTest {
           testContext.failNow(snapshotSaved.cause());
         }
 
-        recordService.updateRecordGeneration(matchedId, recordToUpdateGeneration, okapiHeaders).onComplete(recordToUpdateGenerationSaved -> {
-          assertTrue(recordToUpdateGenerationSaved.succeeded());
-          assertEquals(recordToUpdateGenerationSaved.result().getMatchedId(), matchedId);
-          assertEquals(1, recordToUpdateGenerationSaved.result().getGeneration());
-          recordDao.getRecordByMatchedId(matchedId, TENANT_ID).onComplete(get -> {
-            if (get.failed()) {
-              testContext.failNow(get.cause());
-            }
-            assertTrue(get.result().isPresent());
-            assertEquals(1, get.result().get().getGeneration());
-            assertEquals(get.result().get().getMatchedId(), matchedId);
-            assertNotEquals(get.result().get().getId(), matchedId);
-            assertEquals(State.ACTUAL, get.result().get().getState());
-            recordDao.getRecordById(matchedId, TENANT_ID).onComplete(getRecord1 -> {
-              if (getRecord1.failed()) {
+        recordService.updateRecordGeneration(matchedId, recordToUpdateGeneration, okapiHeaders)
+          .onComplete(recordToUpdateGenerationSaved -> {
+            assertTrue(recordToUpdateGenerationSaved.succeeded());
+            assertEquals(recordToUpdateGenerationSaved.result().getMatchedId(), matchedId);
+            assertEquals(1, recordToUpdateGenerationSaved.result().getGeneration());
+            recordDao.getRecordByMatchedId(matchedId, TENANT_ID).onComplete(get -> {
+              if (get.failed()) {
                 testContext.failNow(get.cause());
               }
-              assertTrue(getRecord1.result().isPresent());
-              assertEquals(State.OLD, getRecord1.result().get().getState());
-              testContext.completeNow();
+              assertTrue(get.result().isPresent());
+              assertEquals(1, get.result().get().getGeneration());
+              assertEquals(get.result().get().getMatchedId(), matchedId);
+              assertNotEquals(get.result().get().getId(), matchedId);
+              assertEquals(State.ACTUAL, get.result().get().getState());
+              recordDao.getRecordById(matchedId, TENANT_ID).onComplete(getRecord1 -> {
+                if (getRecord1.failed()) {
+                  testContext.failNow(get.cause());
+                }
+                assertTrue(getRecord1.result().isPresent());
+                assertEquals(State.OLD, getRecord1.result().get().getState());
+                testContext.completeNow();
+              });
             });
           });
-        });
       });
     });
   }
@@ -1070,7 +1055,8 @@ public class RecordServiceTest extends AbstractLBServiceTest {
       .withRawRecord(rawRecord)
       .withParsedRecord(marcRecord)
       .withAdditionalInfo(original.getAdditionalInfo())
-      .withExternalIdsHolder(new ExternalIdsHolder().withInstanceId(UUID.randomUUID().toString()).withInstanceHrid(HR_ID))
+      .withExternalIdsHolder(
+        new ExternalIdsHolder().withInstanceId(UUID.randomUUID().toString()).withInstanceHrid(HR_ID))
       .withMetadata(original.getMetadata());
     var okapiHeaders = Map.of(XOkapiHeaders.TENANT, TENANT_ID);
 
@@ -1186,7 +1172,8 @@ public class RecordServiceTest extends AbstractLBServiceTest {
             assertNotNull(get2.result().get().getRawRecord());
             assertNotNull(get2.result().get().getParsedRecord());
             assertEquals(recordId1, get2.result().get().getMatchedId());
-            assertEquals(getFieldFromMarcRecord(get2.result().get(), TAG_999, INDICATOR, INDICATOR, SUBFIELD_S), recordId1);
+            assertEquals(getFieldFromMarcRecord(get2.result().get(), TAG_999, INDICATOR, INDICATOR, SUBFIELD_S),
+              recordId1);
             testContext.completeNow();
           });
         });
@@ -1284,15 +1271,17 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         if (update.failed()) {
           testContext.failNow(update.cause());
         }
-        verify(recordDomainEventPublisher, times(1)).publishRecordUpdated(eq(save.result()), eq(update.result()), any());
+        verify(recordDomainEventPublisher, times(1)).publishRecordUpdated(eq(save.result()), eq(update.result()),
+          any());
         assertTrue(update.result().getMetadata().getUpdatedDate()
           .after(update.result().getMetadata().getCreatedDate()));
         assertNotNull(update.result().getRawRecord());
         assertNotNull(update.result().getParsedRecord());
         assertNull(update.result().getErrorRecord());
         compareRecords(expected, update.result());
-        Condition condition = RECORDS_LB.MATCHED_ID.eq(UUID.fromString(expected.getMatchedId()))
-          .and(RECORDS_LB.STATE.eq(RecordState.OLD));
+        SqlCondition condition = SqlCondition
+          .of(qualified(MATCHED_ID) + " = ?", UUID.fromString(expected.getMatchedId()))
+          .and(RecordDaoUtil.filterRecordByState(Record.State.OLD));
         recordDao.getRecordByCondition(condition, TENANT_ID).onComplete(get -> {
           if (get.failed()) {
             testContext.failNow(get.cause());
@@ -1337,7 +1326,8 @@ public class RecordServiceTest extends AbstractLBServiceTest {
 
           ArgumentCaptor<Record> captureOldRecord = ArgumentCaptor.forClass(Record.class);
           ArgumentCaptor<Record> captureNewRecord = ArgumentCaptor.forClass(Record.class);
-          Record expectedNewRecord = MarcUtil.clone(get.result().get(), Record.class).withErrorRecord(null).withRawRecord(null);
+          Record expectedNewRecord =
+            MarcUtil.clone(get.result().get(), Record.class).withErrorRecord(null).withRawRecord(null);
 
           verify(recordDomainEventPublisher, times(1))
             .publishRecordUpdated(captureOldRecord.capture(), captureNewRecord.capture(), any());
@@ -1382,8 +1372,9 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         assertNotNull(update.result().getParsedRecord());
         assertNull(update.result().getErrorRecord());
         compareRecords(expected, update.result());
-        Condition condition = RECORDS_LB.MATCHED_ID.eq(UUID.fromString(expected.getMatchedId()))
-          .and(RECORDS_LB.STATE.eq(RecordState.OLD));
+        SqlCondition condition = SqlCondition
+          .of(qualified(MATCHED_ID) + " = ?", UUID.fromString(expected.getMatchedId()))
+          .and(RecordDaoUtil.filterRecordByState(Record.State.OLD));
         recordDao.getRecordByCondition(condition, TENANT_ID).onComplete(get -> {
           if (get.failed()) {
             testContext.failNow(get.cause());
@@ -1471,7 +1462,8 @@ public class RecordServiceTest extends AbstractLBServiceTest {
 
   @Test
   void shouldGetMarcAuthoritySourceRecordsByListOfIdsThatAreDeleted(VertxTestContext testContext) {
-    getMarcSourceRecordsByListOfIdsThatAreDeleted(testContext, Record.RecordType.MARC_AUTHORITY, RecordType.MARC_AUTHORITY);
+    getMarcSourceRecordsByListOfIdsThatAreDeleted(testContext, Record.RecordType.MARC_AUTHORITY,
+      RecordType.MARC_AUTHORITY);
   }
 
   @Test
@@ -1547,60 +1539,30 @@ public class RecordServiceTest extends AbstractLBServiceTest {
 
   @Test
   void shouldGetFormattedMarcBibRecord(VertxTestContext testContext) {
-    getFormattedMarcRecord(testContext, TestMocks.getMarcBibRecord());
+    saveAndGetFormattedRecord(testContext, TestMocks.getMarcBibRecord());
   }
 
   @Test
   void shouldGetFormattedMarcAuthorityRecord(VertxTestContext testContext) {
-    getFormattedMarcRecord(testContext, TestMocks.getMarcAuthorityRecord());
+    saveAndGetFormattedRecord(testContext, TestMocks.getMarcAuthorityRecord());
   }
 
   @Test
   void shouldGetFormattedMarcHoldingsRecord(VertxTestContext testContext) {
-    getFormattedMarcRecord(testContext, TestMocks.getMarcHoldingsRecord());
+    saveAndGetFormattedRecord(testContext, TestMocks.getMarcHoldingsRecord());
   }
 
   @Test
   void shouldGetFormattedEdifactRecord(VertxTestContext testContext) {
     Record expected = TestMocks.getEdifactRecord();
-    var okapiHeaders = Map.of(XOkapiHeaders.TENANT, TENANT_ID);
-
-    recordDao.saveRecord(expected, okapiHeaders).onComplete(save -> {
-      if (save.failed()) {
-        testContext.failNow(save.cause());
-      }
-      recordService.getFormattedRecord(expected.getId(), IdType.RECORD, TENANT_ID).onComplete(get -> {
-        if (get.failed()) {
-          testContext.failNow(get.cause());
-        }
-        assertNotNull(get.result().getParsedRecord());
-        assertEquals(expected.getParsedRecord().getFormattedContent(),
-          get.result().getParsedRecord().getFormattedContent());
-        testContext.completeNow();
-      });
-    });
+    saveAndGetFormattedRecord(testContext, expected);
   }
 
   @Test
   void shouldGetFormattedDeletedRecord(VertxTestContext testContext) {
     Record expected = TestMocks.getMarcBibRecord();
     expected.setState(State.DELETED);
-    var okapiHeaders = Map.of(XOkapiHeaders.TENANT, TENANT_ID);
-
-    recordDao.saveRecord(expected, okapiHeaders).onComplete(save -> {
-      if (save.failed()) {
-        testContext.failNow(save.cause());
-      }
-      recordService.getFormattedRecord(expected.getId(), IdType.RECORD, TENANT_ID).onComplete(get -> {
-        if (get.failed()) {
-          testContext.failNow(get.cause());
-        }
-        assertNotNull(get.result().getParsedRecord());
-        assertEquals(expected.getParsedRecord().getFormattedContent(),
-          get.result().getParsedRecord().getFormattedContent());
-        testContext.completeNow();
-      });
-    });
+    saveAndGetFormattedRecord(testContext, expected);
   }
 
   @Test
@@ -1620,12 +1582,14 @@ public class RecordServiceTest extends AbstractLBServiceTest {
 
   @Test
   void shouldDeleteMarcBibRecordsBySnapshotId(VertxTestContext testContext) {
-    deleteMarcRecordsBySnapshotId(testContext, MARC_BIB_RECORD_SNAPSHOT_ID, RecordType.MARC_BIB, Record.RecordType.MARC_BIB);
+    deleteMarcRecordsBySnapshotId(testContext, MARC_BIB_RECORD_SNAPSHOT_ID, RecordType.MARC_BIB,
+      Record.RecordType.MARC_BIB);
   }
 
   @Test
   void shouldDeleteMarcAuthorityRecordsBySnapshotId(VertxTestContext testContext) {
-    deleteMarcRecordsBySnapshotId(testContext, MARC_AUTHORITY_RECORD_SNAPSHOT_ID, RecordType.MARC_AUTHORITY, Record.RecordType.MARC_AUTHORITY);
+    deleteMarcRecordsBySnapshotId(testContext, MARC_AUTHORITY_RECORD_SNAPSHOT_ID, RecordType.MARC_AUTHORITY,
+      Record.RecordType.MARC_AUTHORITY);
   }
 
   @Test
@@ -1636,6 +1600,33 @@ public class RecordServiceTest extends AbstractLBServiceTest {
   @Test
   void shouldGetNoRecordsWithLimitNotEqualsZero(VertxTestContext testContext) {
     getTotalRecordsAndRecordsDependsOnLimit(testContext, 1);
+  }
+
+  @DisplayName("should not save records when a later table insert fails in batch save")
+  @Test
+  void shouldRollBackRecords_whenRawRecordInsertFailsInBatchSave(VertxTestContext testContext) {
+    // given a record whose raw record violates the NOT NULL constraint, which fails after the records insert
+    Record invalidRecord = TestMocks.getRecords().stream()
+      .filter(rec -> rec.getRecordType().equals(Record.RecordType.MARC_BIB))
+      .findFirst()
+      .orElseThrow()
+      .withSnapshotId(TestMocks.getSnapshot(0).getJobExecutionId());
+    invalidRecord.withRawRecord(new RawRecord().withId(invalidRecord.getId()).withContent(null));
+    RecordCollection recordCollection = new RecordCollection()
+      .withRecords(List.of(invalidRecord))
+      .withTotalRecords(1);
+    var okapiHeaders = Map.of(XOkapiHeaders.TENANT, TENANT_ID);
+
+    // when
+    vertx.runOnContext(v -> recordService.saveRecords(recordCollection, okapiHeaders)
+      .transform(saved -> recordDao.getRecordById(invalidRecord.getId(), TENANT_ID)
+        .map(found -> Map.entry(saved.failed(), found)))
+      // then
+      .onComplete(testContext.succeeding(result -> testContext.verify(() -> {
+        assertThat(result.getKey()).isTrue();
+        assertThat(result.getValue()).isEmpty();
+        testContext.completeNow();
+      }))));
   }
 
   @Test
@@ -1649,41 +1640,41 @@ public class RecordServiceTest extends AbstractLBServiceTest {
       .withTotalRecords(expected.size());
     var okapiHeaders = Map.of(XOkapiHeaders.TENANT, TENANT_ID);
     vertx.runOnContext(v -> {
-    List<Future<RecordsBatchResponse>> futures = List.of(recordService.saveRecords(recordCollection, okapiHeaders),
-      recordService.saveRecords(recordCollection, okapiHeaders));
+      List<Future<RecordsBatchResponse>> futures = List.of(recordService.saveRecords(recordCollection, okapiHeaders),
+        recordService.saveRecords(recordCollection, okapiHeaders));
 
-    Future.all(futures).onComplete(ar -> testContext.verify(() -> {
-      assertTrue(ar.failed());
-      // In Vert.x 5, CompositeFuture may wrap causes. The actual exception is in ar.cause()
-      // or in one of the individual futures. Check both the direct cause and its chain.
-      Throwable cause = ar.cause();
-      boolean isDuplicateException = false;
-      while (cause != null) {
-        if (cause instanceof DuplicateEventException) {
-          isDuplicateException = true;
-          break;
-        }
-        cause = cause.getCause();
-      }
-      if (!isDuplicateException) {
-        // also check individual futures
-        for (var f : futures) {
-          if (f.failed()) {
-            cause = f.cause();
-            while (cause != null) {
-              if (cause instanceof DuplicateEventException) {
-                isDuplicateException = true;
-                break;
-              }
-              cause = cause.getCause();
-            }
+      Future.all(futures).onComplete(ar -> testContext.verify(() -> {
+        assertTrue(ar.failed());
+        // In Vert.x 5, CompositeFuture may wrap causes. The actual exception is in ar.cause()
+        // or in one of the individual futures. Check both the direct cause and its chain.
+        Throwable cause = ar.cause();
+        boolean isDuplicateException = false;
+        while (cause != null) {
+          if (cause instanceof DuplicateEventException) {
+            isDuplicateException = true;
+            break;
           }
-          if (isDuplicateException) break;
+          cause = cause.getCause();
         }
-      }
-      assertTrue(isDuplicateException, "Expected DuplicateEventException but got: " + ar.cause());
-      testContext.completeNow();
-    }));
+        if (!isDuplicateException) {
+          // also check individual futures
+          for (var f : futures) {
+            if (f.failed()) {
+              cause = f.cause();
+              while (cause != null) {
+                if (cause instanceof DuplicateEventException) {
+                  isDuplicateException = true;
+                  break;
+                }
+                cause = cause.getCause();
+              }
+            }
+            if (isDuplicateException) { break; }
+          }
+        }
+        assertTrue(isDuplicateException, "Expected DuplicateEventException but got: " + ar.cause());
+        testContext.completeNow();
+      }));
     });
   }
 
@@ -1713,20 +1704,21 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         testContext.failNow(save.cause());
       }
 
-      recordService.deleteRecordsByExternalId(sourceRecord.getExternalIdsHolder().getInstanceId(), okapiHeaders).onComplete(delete -> {
-        if (delete.failed()) {
-          testContext.failNow(delete.cause());
-        }
-        verify(recordDomainEventPublisher, times(1)).publishRecordDeleted(eq(save.result()), any());
-
-        recordService.getRecordById(sourceRecord.getId(), TENANT_ID).onComplete(get -> {
-          if (get.failed()) {
-            testContext.failNow(get.cause());
+      recordService.deleteRecordsByExternalId(sourceRecord.getExternalIdsHolder().getInstanceId(), okapiHeaders)
+        .onComplete(delete -> {
+          if (delete.failed()) {
+            testContext.failNow(delete.cause());
           }
-          assertTrue(get.result().isEmpty());
+          verify(recordDomainEventPublisher, times(1)).publishRecordDeleted(eq(save.result()), any());
+
+          recordService.getRecordById(sourceRecord.getId(), TENANT_ID).onComplete(get -> {
+            if (get.failed()) {
+              testContext.failNow(get.cause());
+            }
+            assertTrue(get.result().isEmpty());
+          });
+          testContext.completeNow();
         });
-        testContext.completeNow();
-      });
     });
   }
 
@@ -1817,6 +1809,36 @@ public class RecordServiceTest extends AbstractLBServiceTest {
     });
   }
 
+  private Snapshot buildInProgressSnapshot() {
+    return new Snapshot().withJobExecutionId(UUID.randomUUID().toString())
+      .withProcessingStartedDate(new Date())
+      .withStatus(Snapshot.Status.PROCESSING_IN_PROGRESS);
+  }
+
+  private Record buildRecordToUpdateGeneration(String matchedId, String snapshotId, Integer generation) {
+    Record original = TestMocks.getMarcBibRecord();
+    ParsedRecord parsedRecord = new ParsedRecord().withId(UUID.randomUUID().toString())
+      .withContent(new JsonObject().put("leader", "01542ccm a2200361   4500")
+        .put("fields", new JsonArray().add(new JsonObject().put("999", new JsonObject()
+          .put("subfields",
+            new JsonArray().add(new JsonObject().put("s", matchedId)))
+          .put("ind1", "f")
+          .put("ind2", "f"))).add(new JsonObject().put("001", HR_ID))).encode());
+    return new Record()
+      .withId(UUID.randomUUID().toString())
+      .withSnapshotId(snapshotId)
+      .withRecordType(original.getRecordType())
+      .withState(State.ACTUAL)
+      .withGeneration(generation)
+      .withOrder(original.getOrder())
+      .withRawRecord(original.getRawRecord())
+      .withParsedRecord(parsedRecord)
+      .withAdditionalInfo(original.getAdditionalInfo())
+      .withExternalIdsHolder(
+        new ExternalIdsHolder().withInstanceId(UUID.randomUUID().toString()).withInstanceHrid(HR_ID))
+      .withMetadata(original.getMetadata());
+  }
+
   private void getTotalRecordsAndRecordsDependsOnLimit(VertxTestContext testContext, int limit) {
     List<Record> records = TestMocks.getRecords();
     RecordCollection recordCollection = new RecordCollection()
@@ -1827,10 +1849,9 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         testContext.failNow(batch.cause());
         return;
       }
-      Condition condition = DSL.trueCondition();
-      List<OrderField<?>> orderFields = new ArrayList<>();
-      orderFields.add(RECORDS_LB.ID.sort(SortOrder.ASC));
-      recordService.getRecords(condition, RecordType.MARC_BIB, orderFields, 0, limit, TENANT_ID).onComplete(get -> {
+      RecordFilter filter = RecordFilter.all();
+      RecordSort sort = RecordSort.parse(List.of("id,ASC"), false);
+      recordService.getRecords(filter, RecordType.MARC_BIB, sort, 0, limit, TENANT_ID).onComplete(get -> {
         if (get.failed()) {
           testContext.failNow(get.cause());
           return;
@@ -1856,10 +1877,9 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         testContext.failNow(batch.cause());
         return;
       }
-      Condition condition = RECORDS_LB.SNAPSHOT_ID.eq(UUID.fromString(snapshotId));
-      List<OrderField<?>> orderFields = new ArrayList<>();
-      orderFields.add(RECORDS_LB.ORDER.sort(SortOrder.ASC));
-      recordService.getRecords(condition, parsedRecordType, orderFields, 0, 1, TENANT_ID).onComplete(get -> {
+      RecordFilter filter = RecordFilter.all().withSnapshotId(snapshotId);
+      RecordSort sort = RecordSort.parse(List.of("order,ASC"), false);
+      recordService.getRecords(filter, parsedRecordType, sort, 0, 1, TENANT_ID).onComplete(get -> {
         if (get.failed()) {
           testContext.failNow(get.cause());
           return;
@@ -1876,7 +1896,8 @@ public class RecordServiceTest extends AbstractLBServiceTest {
     });
   }
 
-  private void getMarcRecordsBetweenDates(VertxTestContext testContext, OffsetDateTime earliestDate, OffsetDateTime latestDate) {
+  private void getMarcRecordsBetweenDates(VertxTestContext testContext, OffsetDateTime earliestDate,
+                                          OffsetDateTime latestDate) {
     List<Record> records = TestMocks.getRecords();
     RecordCollection recordCollection = new RecordCollection()
       .withRecords(records)
@@ -1886,10 +1907,10 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         testContext.failNow(batch.cause());
         return;
       }
-      Condition condition = RECORDS_LB.CREATED_DATE.between(earliestDate, latestDate);
-      List<OrderField<?>> orderFields = new ArrayList<>();
-      orderFields.add(RECORDS_LB.ORDER.sort(SortOrder.ASC));
-      recordService.getRecords(condition, RecordType.MARC_BIB, orderFields, 0, 15, TENANT_ID).onComplete(get -> {
+      RecordFilter filter = recordFilter(
+        SqlCondition.of(qualified(CREATED_DATE) + " BETWEEN ? AND ?", earliestDate, latestDate));
+      RecordSort sort = RecordSort.parse(List.of("order,ASC"), false);
+      recordService.getRecords(filter, RecordType.MARC_BIB, sort, 0, 15, TENANT_ID).onComplete(get -> {
         if (get.failed()) {
           testContext.failNow(get.cause());
           return;
@@ -1907,36 +1928,44 @@ public class RecordServiceTest extends AbstractLBServiceTest {
   private void streamRecordsBySnapshotId(VertxTestContext testContext, String snapshotId, RecordType parsedRecordType,
                                          Record.RecordType recordType) {
     List<Record> records = TestMocks.getRecords();
-    RecordCollection recordCollection = new RecordCollection()
-      .withRecords(records)
-      .withTotalRecords(records.size());
-    saveRecords(recordCollection.getRecords()).onComplete(batch -> {
-      if (batch.failed()) {
-        testContext.failNow(batch.cause());
-        return;
-      }
-      Condition condition = RECORDS_LB.SNAPSHOT_ID.eq(UUID.fromString(snapshotId));
-      List<OrderField<?>> orderFields = new ArrayList<>();
-      orderFields.add(RECORDS_LB.ORDER.sort(SortOrder.ASC));
-      Flowable<Record> flowable = recordService.streamRecords(condition, parsedRecordType, orderFields, 0, 10, TENANT_ID);
+    RecordFilter filter = RecordFilter.all().withSnapshotId(snapshotId);
+    RecordSort sort = RecordSort.parse(List.of("order,ASC"), false);
+    List<Record> expected = records.stream()
+      .filter(r -> r.getRecordType().equals(recordType))
+      .filter(r -> r.getSnapshotId().equals(snapshotId))
+      .sorted(comparing(Record::getOrder))
+      .toList();
+    CollectingWriteStream<Record> destination = CollectingWriteStream.collecting();
 
-      List<Record> expected = records.stream()
-        .filter(r -> r.getRecordType().equals(recordType))
-        .filter(r -> r.getSnapshotId().equals(snapshotId))
-        .sorted(comparing(Record::getOrder))
-        .toList();
+    saveRecords(records)
+      .compose(saved -> recordService.streamRecords(filter, parsedRecordType, sort, 0, 10, TENANT_ID, destination))
+      .onComplete(testContext.succeeding(v -> testContext.verify(() -> {
+        List<Record> actual = destination.items();
+        assertEquals(expected.size(), actual.size());
+        for (int i = 0; i < expected.size(); i++) {
+          compareRecords(expected.get(i), actual.get(i));
+        }
+        assertThat(destination.ended()).isTrue();
+        testContext.completeNow();
+      })));
+  }
 
-      List<Record> actual = new ArrayList<>();
-      flowable.doFinally(() -> {
+  private static List<Record> marcBibRecordsOfStreamedSnapshot() {
+    return TestMocks.getRecords().stream()
+      .filter(r -> r.getRecordType().equals(Record.RecordType.MARC_BIB))
+      .filter(r -> r.getSnapshotId().equals(STREAMED_SNAPSHOT_ID))
+      .toList();
+  }
 
-          assertEquals(expected.size(), actual.size());
-          compareRecords(expected.getFirst(), actual.getFirst());
-
-          testContext.completeNow();
-
-        }).collect(() -> actual, List::add)
-        .subscribe();
-    });
+  /**
+   * Runs the streams one after another, whether they succeed or fail.
+   */
+  private static Future<Void> streamInSequence(int times, Supplier<Future<Void>> stream) {
+    Future<Void> streams = Future.succeededFuture();
+    for (int i = 0; i < times; i++) {
+      streams = streams.transform(previous -> stream.get().otherwiseEmpty());
+    }
+    return streams;
   }
 
   private void getMarcRecordById(VertxTestContext testContext, Record expected) {
@@ -2022,22 +2051,22 @@ public class RecordServiceTest extends AbstractLBServiceTest {
       .withRecords(expected)
       .withTotalRecords(expected.size());
     var okapiHeaders = Map.of(XOkapiHeaders.TENANT, TENANT_ID);
-    vertx.runOnContext(v -> {
-      recordService.saveRecords(recordCollection, okapiHeaders).onComplete(testContext.succeeding(batch -> testContext.verify(() -> {
+    vertx.runOnContext(v -> recordService.saveRecords(recordCollection, okapiHeaders)
+      .onComplete(testContext.succeeding(batch -> testContext.verify(() -> {
         ArgumentCaptor<Record> captureOldRecord = ArgumentCaptor.forClass(Record.class);
-        verify(recordDomainEventPublisher, times(batch.getTotalRecords())).publishRecordCreated(captureOldRecord.capture(), any());
+        verify(recordDomainEventPublisher, times(batch.getTotalRecords())).publishRecordCreated(
+          captureOldRecord.capture(), any());
         compareRecords(captureOldRecord.getAllValues(), expected);
         assertEquals(0, batch.getErrorMessages().size());
         assertEquals(expected.size(), batch.getTotalRecords());
         compareRecords(expected, batch.getRecords());
-        RecordDaoUtil.countByCondition(postgresClientFactory.getQueryExecutor(TENANT_ID), DSL.trueCondition())
+        RecordDaoUtil.countByCondition(postgresClientFactory.getQueryExecutor(TENANT_ID), SqlCondition.none())
           .onComplete(count -> testContext.verify(() -> {
             assertTrue(count.succeeded());
             assertEquals(expected.size(), count.result());
             testContext.completeNow();
           }));
-      })));
-    });
+      }))));
   }
 
   private void saveMarcRecordsWithExpectedErrors(VertxTestContext testContext) {
@@ -2050,21 +2079,20 @@ public class RecordServiceTest extends AbstractLBServiceTest {
       .withRecords(expected)
       .withTotalRecords(expected.size());
     var okapiHeaders = Map.of(XOkapiHeaders.TENANT, TENANT_ID);
-    vertx.runOnContext(v -> {
-      recordService.saveRecords(recordCollection, okapiHeaders).onComplete(testContext.succeeding(batch -> testContext.verify(() -> {
+    vertx.runOnContext(v -> recordService.saveRecords(recordCollection, okapiHeaders)
+      .onComplete(testContext.succeeding(batch -> testContext.verify(() -> {
         assertEquals(0, batch.getErrorMessages().size());
         assertEquals(expected.size(), batch.getTotalRecords());
         compareRecords(expected, batch.getRecords());
         checkRecordErrorRecords(batch.getRecords(), TestMocks.getErrorRecord(0).getContent().toString(),
           TestMocks.getErrorRecord(0).getDescription());
-        RecordDaoUtil.countByCondition(postgresClientFactory.getQueryExecutor(TENANT_ID), DSL.trueCondition())
+        RecordDaoUtil.countByCondition(postgresClientFactory.getQueryExecutor(TENANT_ID), SqlCondition.none())
           .onComplete(count -> testContext.verify(() -> {
             assertTrue(count.succeeded());
             assertEquals(expected.size(), count.result());
             testContext.completeNow();
           }));
-      })));
-    });
+      }))));
   }
 
   private void checkRecordErrorRecords(List<Record> actual, String expectedErrorContent,
@@ -2075,7 +2103,8 @@ public class RecordServiceTest extends AbstractLBServiceTest {
     }
   }
 
-  private void getMarcSourceRecords(VertxTestContext testContext, RecordType parsedRecordType, Record.RecordType recordType) {
+  private void getMarcSourceRecords(VertxTestContext testContext, RecordType parsedRecordType,
+                                    Record.RecordType recordType) {
     List<Record> records = TestMocks.getRecords();
     RecordCollection recordCollection = new RecordCollection()
       .withRecords(records)
@@ -2086,9 +2115,9 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         return;
       }
 
-      Condition condition = DSL.trueCondition();
-      List<OrderField<?>> orderFields = new ArrayList<>();
-      recordService.getSourceRecords(condition, parsedRecordType, orderFields, 0, 10, TENANT_ID).onComplete(get -> {
+      RecordFilter filter = RecordFilter.all();
+      RecordSort sort = RecordSort.unsorted();
+      recordService.getSourceRecords(filter, parsedRecordType, sort, 0, 10, TENANT_ID).onComplete(get -> {
         if (get.failed()) {
           testContext.failNow(get.cause());
           return;
@@ -2104,37 +2133,24 @@ public class RecordServiceTest extends AbstractLBServiceTest {
     });
   }
 
-  private void streamMarcSourceRecords(VertxTestContext testContext, RecordType parsedRecordType, Record.RecordType recordType) {
+  private void streamMarcSourceRecords(VertxTestContext testContext, RecordType parsedRecordType,
+                                       Record.RecordType recordType) {
     List<Record> records = TestMocks.getRecords();
-    RecordCollection recordCollection = new RecordCollection()
-      .withRecords(records)
-      .withTotalRecords(records.size());
-    saveRecords(recordCollection.getRecords()).onComplete(batch -> {
-      if (batch.failed()) {
-        testContext.failNow(batch.cause());
-        return;
-      }
-      Condition condition = DSL.trueCondition();
-      List<OrderField<?>> orderFields = new ArrayList<>();
+    List<SourceRecord> expected = records.stream()
+      .filter(r -> r.getRecordType().equals(recordType))
+      .map(RecordDaoUtil::toSourceRecord)
+      .toList();
+    CollectingWriteStream<SourceRecord> destination = CollectingWriteStream.collecting();
 
-      Flowable<SourceRecord> flowable = recordService
-        .streamSourceRecords(condition, parsedRecordType, orderFields, 0, 10, TENANT_ID);
-
-      List<SourceRecord> expected = records.stream()
-        .filter(r -> r.getRecordType().equals(recordType))
-        .map(RecordDaoUtil::toSourceRecord)
-        .toList();
-
-      List<SourceRecord> actual = new ArrayList<>();
-      flowable.doFinally(() -> {
-          assertEquals(expected.size(), actual.size());
-          compareSourceRecords(expected, actual);
-
-          testContext.completeNow();
-
-        }).collect(() -> actual, List::add)
-        .subscribe();
-    });
+    saveRecords(records)
+      .compose(saved -> recordService.streamSourceRecords(RecordFilter.all(), parsedRecordType, RecordSort.unsorted(),
+        0, 10, TENANT_ID, destination))
+      .onComplete(testContext.succeeding(v -> testContext.verify(() -> {
+        assertEquals(expected.size(), destination.items().size());
+        compareSourceRecords(expected, destination.items());
+        assertThat(destination.ended()).isTrue();
+        testContext.completeNow();
+      })));
   }
 
   private void getMarcSourceRecordsByListOfIds(VertxTestContext testContext, Record.RecordType recordType,
@@ -2154,19 +2170,20 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         .map(Record::getMatchedId)
         .toList();
 
-      recordService.getSourceRecords(ids, IdType.RECORD, parsedRecordType, false, false, okapiHeaders).onComplete(get -> {
-        if (get.failed()) {
-          testContext.failNow(get.cause());
-          return;
-        }
-        List<SourceRecord> expected = records.stream()
-          .filter(r -> r.getRecordType().equals(recordType))
-          .map(RecordDaoUtil::toSourceRecord)
-          .toList();
-        assertEquals(expected.size(), get.result().getTotalRecords());
-        compareSourceRecords(expected, get.result().getSourceRecords());
-        testContext.completeNow();
-      });
+      recordService.getSourceRecords(ids, IdType.RECORD, parsedRecordType, false, false, okapiHeaders)
+        .onComplete(get -> {
+          if (get.failed()) {
+            testContext.failNow(get.cause());
+            return;
+          }
+          List<SourceRecord> expected = records.stream()
+            .filter(r -> r.getRecordType().equals(recordType))
+            .map(RecordDaoUtil::toSourceRecord)
+            .toList();
+          assertEquals(expected.size(), get.result().getTotalRecords());
+          compareSourceRecords(expected, get.result().getSourceRecords());
+          testContext.completeNow();
+        });
     });
   }
 
@@ -2183,9 +2200,10 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         return;
       }
 
-      Condition condition = RECORDS_LB.CREATED_DATE.between(earliestDate, latestDate);
-      List<OrderField<?>> orderFields = new ArrayList<>();
-      recordService.getSourceRecords(condition, RecordType.MARC_BIB, orderFields, 0, 10, TENANT_ID).onComplete(get -> {
+      RecordFilter filter = recordFilter(
+        SqlCondition.of(qualified(CREATED_DATE) + " BETWEEN ? AND ?", earliestDate, latestDate));
+      RecordSort sort = RecordSort.unsorted();
+      recordService.getSourceRecords(filter, RecordType.MARC_BIB, sort, 0, 10, TENANT_ID).onComplete(get -> {
         if (get.failed()) {
           testContext.failNow(get.cause());
           return;
@@ -2240,19 +2258,20 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         .filter(r -> r.getRecordType().equals(recordType))
         .map(Record::getMatchedId)
         .toList();
-      recordService.getSourceRecords(ids, IdType.RECORD, parsedRecordType, true, false, okapiHeaders).onComplete(get -> {
-        if (get.failed()) {
-          testContext.failNow(get.cause());
-          return;
-        }
-        List<SourceRecord> expected = records.stream()
-          .filter(r -> r.getRecordType().equals(recordType))
-          .map(RecordDaoUtil::toSourceRecord)
-          .toList();
-        assertEquals(expected.size(), get.result().getTotalRecords());
-        compareSourceRecords(expected, get.result().getSourceRecords());
-        testContext.completeNow();
-      });
+      recordService.getSourceRecords(ids, IdType.RECORD, parsedRecordType, true, false, okapiHeaders)
+        .onComplete(get -> {
+          if (get.failed()) {
+            testContext.failNow(get.cause());
+            return;
+          }
+          List<SourceRecord> expected = records.stream()
+            .filter(r -> r.getRecordType().equals(recordType))
+            .map(RecordDaoUtil::toSourceRecord)
+            .toList();
+          assertEquals(expected.size(), get.result().getTotalRecords());
+          compareSourceRecords(expected, get.result().getSourceRecords());
+          testContext.completeNow();
+        });
     });
   }
 
@@ -2265,7 +2284,7 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         return;
       }
       recordService
-        .getSourceRecordById(expected.getMatchedId(), IdType.RECORD, RecordState.ACTUAL, TENANT_ID)
+        .getSourceRecordById(expected.getMatchedId(), IdType.RECORD, Record.State.ACTUAL, TENANT_ID)
         .onComplete(get -> {
           if (get.failed()) {
             testContext.failNow(get.cause());
@@ -2281,7 +2300,7 @@ public class RecordServiceTest extends AbstractLBServiceTest {
 
   private void notGetMarcSourceRecordById(VertxTestContext testContext, Record expected) {
     recordService
-      .getSourceRecordById(expected.getMatchedId(), IdType.RECORD, RecordState.ACTUAL, TENANT_ID)
+      .getSourceRecordById(expected.getMatchedId(), IdType.RECORD, Record.State.ACTUAL, TENANT_ID)
       .onComplete(get -> {
         if (get.failed()) {
           testContext.failNow(get.cause());
@@ -2354,44 +2373,47 @@ public class RecordServiceTest extends AbstractLBServiceTest {
 
   private void updateParsedMarcRecordsAndGetOnlyActualRecord(VertxTestContext testContext, Record expected) {
     var okapiHeaders = Map.of(XOkapiHeaders.TENANT, TENANT_ID);
+    String expectedFormattedContent = formattedContentOf(expected);
 
-    recordDao.saveRecord(expected, okapiHeaders).onComplete(save -> {
-      assertTrue(save.succeeded());
-      expected.setLeaderRecordStatus("a");
-      recordService.updateRecord(expected, okapiHeaders)
-        .compose(v -> recordService.getFormattedRecord(expected.getMatchedId(), IdType.RECORD, TENANT_ID))
-        .onComplete(get -> {
-          assertTrue(get.succeeded());
-          assertNotNull(get.result().getParsedRecord());
-          assertEquals(expected.getParsedRecord().getFormattedContent(),
-            get.result().getParsedRecord().getFormattedContent());
-          assertEquals("ACTUAL", get.result().getState().toString());
-          testContext.completeNow();
-        });
-    });
+    recordDao.saveRecord(expected, okapiHeaders)
+      .compose(saved -> {
+        expected.setLeaderRecordStatus("a");
+        return recordService.updateRecord(expected, okapiHeaders);
+      })
+      .compose(v -> recordService.getFormattedRecord(expected.getMatchedId(), IdType.RECORD, TENANT_ID))
+      .onComplete(testContext.succeeding(formatted -> testContext.verify(() -> {
+        assertNotNull(formatted.getParsedRecord());
+        assertEquals(expectedFormattedContent, formatted.getParsedRecord().getFormattedContent());
+        assertEquals("ACTUAL", formatted.getState().toString());
+        testContext.completeNow();
+      })));
   }
 
-  private void getFormattedMarcRecord(VertxTestContext testContext, Record expected) {
+  private void saveAndGetFormattedRecord(VertxTestContext testContext, Record expected) {
     var okapiHeaders = Map.of(XOkapiHeaders.TENANT, TENANT_ID);
+    String expectedFormattedContent = formattedContentOf(expected);
 
-    recordDao.saveRecord(expected, okapiHeaders).onComplete(save -> {
-      if (save.failed()) {
-        testContext.failNow(save.cause());
-        return;
-      }
-      recordService
-        .getFormattedRecord(expected.getMatchedId(), IdType.RECORD, TENANT_ID)
-        .onComplete(get -> {
-          if (get.failed()) {
-            testContext.failNow(get.cause());
-            return;
-          }
-          assertNotNull(get.result().getParsedRecord());
-          assertEquals(expected.getParsedRecord().getFormattedContent(),
-            get.result().getParsedRecord().getFormattedContent());
-          testContext.completeNow();
-        });
-    });
+    recordDao.saveRecord(expected, okapiHeaders)
+      .compose(saved -> recordService.getFormattedRecord(expected.getMatchedId(), IdType.RECORD, TENANT_ID))
+      .onComplete(testContext.succeeding(formatted -> testContext.verify(() -> {
+        assertNotNull(formatted.getParsedRecord());
+        assertEquals(expectedFormattedContent, formatted.getParsedRecord().getFormattedContent());
+        testContext.completeNow();
+      })));
+  }
+
+  /**
+   * The formatted content of the record, formatted on a copy of it: saving does not format a record.
+   */
+  private static String formattedContentOf(Record rec) {
+    Record copy = Json.decodeValue(Json.encode(rec), Record.class);
+    try {
+      RecordType.valueOf(copy.getRecordType().name()).formatRecord(copy);
+    } catch (FormatRecordException e) {
+      throw new IllegalStateException(e);
+    }
+    assertNotNull(copy.getParsedRecord().getFormattedContent());
+    return copy.getParsedRecord().getFormattedContent();
   }
 
   private void updateSuppressFromDiscoveryForMarcRecord(VertxTestContext testContext, Record expected) {
@@ -2427,7 +2449,8 @@ public class RecordServiceTest extends AbstractLBServiceTest {
     });
   }
 
-  private void deleteMarcRecordsBySnapshotId(VertxTestContext testContext, String snapshotId, RecordType parsedRecordType,
+  private void deleteMarcRecordsBySnapshotId(VertxTestContext testContext, String snapshotId,
+                                             RecordType parsedRecordType,
                                              Record.RecordType recordType) {
     List<Record> original = TestMocks.getRecords();
     RecordCollection recordCollection = new RecordCollection()
@@ -2438,9 +2461,9 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         testContext.failNow(batch.cause());
         return;
       }
-      Condition condition = RECORDS_LB.SNAPSHOT_ID.eq(UUID.fromString(snapshotId));
-      List<OrderField<?>> orderFields = new ArrayList<>();
-      recordDao.getRecords(condition, parsedRecordType, orderFields, 0, 10, TENANT_ID).onComplete(getBefore -> {
+      RecordFilter filter = RecordFilter.all().withSnapshotId(snapshotId);
+      RecordSort sort = RecordSort.unsorted();
+      recordDao.getRecords(filter, parsedRecordType, sort, 0, 10, TENANT_ID).onComplete(getBefore -> {
         if (getBefore.failed()) {
           testContext.failNow(getBefore.cause());
           return;
@@ -2457,7 +2480,7 @@ public class RecordServiceTest extends AbstractLBServiceTest {
             return;
           }
           assertTrue(delete.result());
-          recordDao.getRecords(condition, parsedRecordType, orderFields, 0, 10, TENANT_ID).onComplete(getAfter -> {
+          recordDao.getRecords(filter, parsedRecordType, sort, 0, 10, TENANT_ID).onComplete(getAfter -> {
             if (getAfter.failed()) {
               testContext.failNow(getAfter.cause());
               return;

@@ -1,122 +1,98 @@
 package org.folio.dao.util;
 
+import static org.folio.dao.table.RecordsTable.LEADER_RECORD_STATUS;
+import static org.folio.dao.table.RecordsTable.qualified;
 import static org.folio.dao.util.RecordDaoUtil.filterRecordByType;
-import static org.folio.rest.jooq.Tables.EDIFACT_RECORDS_LB;
-import static org.folio.rest.jooq.Tables.MARC_RECORDS_LB;
-import static org.folio.rest.jooq.Tables.RECORDS_LB;
 
+import io.xlate.edi.stream.EDIStreamException;
 import java.io.IOException;
 import java.util.Objects;
-import io.xlate.edi.stream.EDIStreamException;
-import org.jooq.Condition;
-import org.jooq.DSLContext;
-import org.jooq.LoaderOptionsStep;
-
-import org.folio.rest.jaxrs.model.ParsedRecord;
+import org.folio.dao.sql.SqlCondition;
 import org.folio.rest.jaxrs.model.Record;
-import org.folio.rest.jooq.tables.records.EdifactRecordsLbRecord;
-import org.folio.rest.jooq.tables.records.MarcRecordsLbRecord;
 
 /**
  * Enum used to distingush table for parsed record and provide implementation
  * for specific funtionality per record type. Used to convert {@link Record} type
  * to parsed record database table.
- * <p>
- * Enum string value must match those of
- * {@link org.folio.rest.jaxrs.model.Record.RecordType}.
+ * Enum string value must match those of {@link org.folio.rest.jaxrs.model.Record.RecordType}.
  */
 public enum RecordType implements ParsedRecordType {
 
   MARC_BIB("marc_records_lb") {
     @Override
-    public void formatRecord(Record record) throws FormatRecordException {
-      formatMarcRecord(record);
+    public void formatRecord(Record rec) throws FormatRecordException {
+      formatMarcRecord(rec);
     }
 
     @Override
-    public Condition getSourceRecordImplicitCondition() {
-      return filterRecordByType(this.name()).and(RECORDS_LB.LEADER_RECORD_STATUS.isNotNull());
+    public void validateRecord(Record rec, String parsedContent) throws FormatRecordException {
+      validateMarcRecord(parsedContent);
     }
 
     @Override
-    public Condition getRecordImplicitCondition() {
+    public SqlCondition getSourceRecordImplicitCondition() {
+      return filterRecordByType(this.name()).and(SqlCondition.of(qualified(LEADER_RECORD_STATUS) + " IS NOT NULL"));
+    }
+
+    @Override
+    public SqlCondition getRecordImplicitCondition() {
       return filterRecordByType(this.name());
-    }
-
-    @Override
-    public org.jooq.Record toDatabaseRecord2(ParsedRecord parsedRecord) {
-      return ParsedRecordDaoUtil.toDatabaseMarcRecord(parsedRecord);
-    }
-
-    @Override
-    public LoaderOptionsStep<MarcRecordsLbRecord> toLoaderOptionsStep(DSLContext dsl) {
-      return dsl.loadInto(MARC_RECORDS_LB);
     }
   },
 
   MARC_AUTHORITY("marc_records_lb") {
     @Override
-    public void formatRecord(Record record) throws FormatRecordException {
-      formatMarcRecord(record);
+    public void formatRecord(Record rec) throws FormatRecordException {
+      formatMarcRecord(rec);
     }
 
     @Override
-    public Condition getRecordImplicitCondition() {
+    public void validateRecord(Record rec, String parsedContent) throws FormatRecordException {
+      validateMarcRecord(parsedContent);
+    }
+
+    @Override
+    public SqlCondition getRecordImplicitCondition() {
       return filterRecordByType(this.name());
     }
 
     @Override
-    public Condition getSourceRecordImplicitCondition() {
-      return filterRecordByType(this.name()).and(RECORDS_LB.LEADER_RECORD_STATUS.isNotNull());
-    }
-
-    @Override
-    public LoaderOptionsStep<MarcRecordsLbRecord> toLoaderOptionsStep(DSLContext dsl) {
-      return dsl.loadInto(MARC_RECORDS_LB);
-    }
-
-    @Override
-    public org.jooq.Record toDatabaseRecord2(ParsedRecord parsedRecord) {
-      return ParsedRecordDaoUtil.toDatabaseMarcRecord(parsedRecord);
+    public SqlCondition getSourceRecordImplicitCondition() {
+      return filterRecordByType(this.name()).and(SqlCondition.of(qualified(LEADER_RECORD_STATUS) + " IS NOT NULL"));
     }
   },
 
   MARC_HOLDING("marc_records_lb") {
     @Override
-    public void formatRecord(Record record) throws FormatRecordException {
-      formatMarcRecord(record);
+    public void formatRecord(Record rec) throws FormatRecordException {
+      formatMarcRecord(rec);
     }
 
     @Override
-    public Condition getRecordImplicitCondition() {
+    public void validateRecord(Record rec, String parsedContent) throws FormatRecordException {
+      validateMarcRecord(parsedContent);
+    }
+
+    @Override
+    public SqlCondition getRecordImplicitCondition() {
       return filterRecordByType(this.name());
     }
 
     @Override
-    public org.jooq.Record toDatabaseRecord2(ParsedRecord parsedRecord) {
-      return ParsedRecordDaoUtil.toDatabaseMarcRecord(parsedRecord);
-    }
-
-    @Override
-    public LoaderOptionsStep<MarcRecordsLbRecord> toLoaderOptionsStep(DSLContext dsl) {
-      return dsl.loadInto(MARC_RECORDS_LB);
-    }
-
-    @Override
-    public Condition getSourceRecordImplicitCondition() {
-      return filterRecordByType(this.name()).and(RECORDS_LB.LEADER_RECORD_STATUS.isNotNull());
+    public SqlCondition getSourceRecordImplicitCondition() {
+      return filterRecordByType(this.name()).and(SqlCondition.of(qualified(LEADER_RECORD_STATUS) + " IS NOT NULL"));
     }
   },
 
   EDIFACT("edifact_records_lb") {
     @Override
-    public void formatRecord(Record record) throws FormatRecordException {
+    public void formatRecord(Record rec) throws FormatRecordException {
       // NOTE: formatting EDIFACT raw record
-      if (Objects.nonNull(record.getRecordType()) && Objects.nonNull(record.getParsedRecord())
-        && Objects.nonNull(record.getRawRecord()) && Objects.nonNull(record.getRawRecord().getContent())) {
-        String content = record.getRawRecord().getContent();
+      if (Objects.nonNull(rec.getRecordType()) && Objects.nonNull(rec.getParsedRecord())
+          && Objects.nonNull(rec.getRawRecord()) && Objects.nonNull(rec.getRawRecord().getContent())) {
+        String content = rec.getRawRecord().getContent();
         try {
-          record.getParsedRecord().setFormattedContent(EdifactUtil.formatEdifact(content));
+          rec.getParsedRecord().setFormattedContent(EdifactUtil.formatEdifact(content));
         } catch (IOException | EDIStreamException e) {
           throw new FormatRecordException(e);
         }
@@ -124,46 +100,58 @@ public enum RecordType implements ParsedRecordType {
     }
 
     @Override
-    public Condition getRecordImplicitCondition() {
+    public void validateRecord(Record rec, String parsedContent) throws FormatRecordException {
+      // NOTE: EDIFACT is checked by reading its raw record, as it is formatted
+      if (Objects.nonNull(rec.getRawRecord()) && Objects.nonNull(rec.getRawRecord().getContent())) {
+        try {
+          EdifactUtil.validateEdifact(rec.getRawRecord().getContent());
+        } catch (IOException | EDIStreamException e) {
+          throw new FormatRecordException(e);
+        }
+      }
+    }
+
+    @Override
+    public SqlCondition getRecordImplicitCondition() {
       return filterRecordByType(this.name());
     }
 
     @Override
-    public Condition getSourceRecordImplicitCondition() {
+    public SqlCondition getSourceRecordImplicitCondition() {
       return filterRecordByType(this.name());
-    }
-
-    @Override
-    public org.jooq.Record toDatabaseRecord2(ParsedRecord parsedRecord) {
-      return ParsedRecordDaoUtil.toDatabaseEdifactRecord(parsedRecord);
-    }
-
-    @Override
-    public LoaderOptionsStep<EdifactRecordsLbRecord> toLoaderOptionsStep(DSLContext dsl) {
-      return dsl.loadInto(EDIFACT_RECORDS_LB);
     }
   };
 
-  private String tableName;
+  private final String tableName;
 
   RecordType(String tableName) {
     this.tableName = tableName;
-  }
-
-  private static void formatMarcRecord(Record record) throws FormatRecordException {
-    if (Objects.nonNull(record.getRecordType()) && Objects.nonNull(record.getParsedRecord())
-      && Objects.nonNull(record.getParsedRecord().getContent())) {
-      String content = ParsedRecordDaoUtil.normalizeContent(record.getParsedRecord());
-      try {
-        record.getParsedRecord().setFormattedContent(MarcUtil.marcJsonToTxtMarc(content));
-      } catch (IOException e) {
-        throw new FormatRecordException(e);
-      }
-    }
   }
 
   public String getTableName() {
     return tableName;
   }
 
+  private static void validateMarcRecord(String parsedContent) throws FormatRecordException {
+    if (Objects.isNull(parsedContent)) {
+      throw new FormatRecordException("Parsed record has no content");
+    }
+    try {
+      MarcUtil.validateMarcJson(parsedContent);
+    } catch (IOException | RuntimeException e) {
+      throw new FormatRecordException(e);
+    }
+  }
+
+  private static void formatMarcRecord(Record rec) throws FormatRecordException {
+    if (Objects.nonNull(rec.getRecordType()) && Objects.nonNull(rec.getParsedRecord())
+        && Objects.nonNull(rec.getParsedRecord().getContent())) {
+      String content = ParsedRecordDaoUtil.normalizeContent(rec.getParsedRecord());
+      try {
+        rec.getParsedRecord().setFormattedContent(MarcUtil.marcJsonToTxtMarc(content));
+      } catch (IOException e) {
+        throw new FormatRecordException(e);
+      }
+    }
+  }
 }

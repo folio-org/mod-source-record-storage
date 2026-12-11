@@ -6,25 +6,35 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.folio.dao.util.executor.PgPoolQueryExecutor;
 import org.folio.rest.jaxrs.model.AsyncMigrationJob;
-import org.folio.rest.jooq.enums.MigrationJobStatus;
-import org.folio.rest.jooq.tables.records.AsyncMigrationJobsRecord;
+import org.folio.dao.sql.ColumnValues;
+import org.folio.dao.sql.Sql;
+import org.folio.dao.sql.SqlCondition;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Repository;
 
 import javax.ws.rs.NotFoundException;
-import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.Optional;
 import java.util.UUID;
 
 import static java.lang.String.format;
-import static org.folio.rest.jooq.Tables.ASYNC_MIGRATION_JOBS;
+import static org.folio.dao.sql.SqlValues.toOffsetDateTime;
+import static org.folio.dao.sql.SqlValues.uuidOrNull;
+import static org.folio.dao.table.AsyncMigrationJobsTable.COMPLETED_DATE;
+import static org.folio.dao.table.AsyncMigrationJobsTable.ERROR;
+import static org.folio.dao.table.AsyncMigrationJobsTable.ID;
+import static org.folio.dao.table.AsyncMigrationJobsTable.MIGRATIONS;
+import static org.folio.dao.table.AsyncMigrationJobsTable.STARTED_DATE;
+import static org.folio.dao.table.AsyncMigrationJobsTable.STATUS;
+import static org.folio.dao.table.AsyncMigrationJobsTable.STATUS_TYPE;
+import static org.folio.dao.table.AsyncMigrationJobsTable.TABLE;
 
 @Repository
 public class AsyncMigrationJobDaoImpl implements AsyncMigrationJobDao {
 
   private static final Logger LOG = LogManager.getLogger();
+  private static final String SELECT_ALL = "SELECT * FROM " + TABLE;
   private static final String JOB_NOT_FOUND_MSG = "Async migration job was not found by id: '%s'";
 
   private final PostgresClientFactory postgresClientFactory;
@@ -38,18 +48,14 @@ public class AsyncMigrationJobDaoImpl implements AsyncMigrationJobDao {
   public Future<Void> save(AsyncMigrationJob migrationJob, String tenantId) {
     LOG.trace("save:: Saving async migration job with id {} for tenant {}", migrationJob.getId(), tenantId);
     return getQueryExecutor(tenantId)
-      .execute(dsl -> dsl
-        .insertInto(ASYNC_MIGRATION_JOBS)
-        .set(mapToDatabaseRecord(migrationJob)))
+      .execute(toColumnValues(migrationJob).toInsert(TABLE))
       .mapEmpty();
   }
 
   @Override
   public Future<Optional<AsyncMigrationJob>> getById(String id, String tenantId) {
     LOG.trace("getById:: Searching async migration job by id {} for tenant {}", id, tenantId);
-    return getQueryExecutor(tenantId).execute(dsl -> dsl
-        .selectFrom(ASYNC_MIGRATION_JOBS)
-        .where(ASYNC_MIGRATION_JOBS.ID.eq(UUID.fromString(id))))
+    return getQueryExecutor(tenantId).execute(Sql.of(SELECT_ALL + " WHERE " + ID + " = ?", UUID.fromString(id)))
       .map(rows -> rows.size() > 0
         ? Optional.of(mapRowToAsyncMigrationJob(rows.iterator().next())) : Optional.empty());
   }
@@ -57,11 +63,8 @@ public class AsyncMigrationJobDaoImpl implements AsyncMigrationJobDao {
   @Override
   public Future<AsyncMigrationJob> update(AsyncMigrationJob migrationJob, String tenantId) {
     LOG.trace("update:: Updating async migration job by id {} for tenant {}", migrationJob.getId(), tenantId);
-    return getQueryExecutor(tenantId).execute(dsl -> dsl
-        .update(ASYNC_MIGRATION_JOBS)
-        .set(mapToDatabaseRecord(migrationJob))
-        .where(ASYNC_MIGRATION_JOBS.ID.eq(UUID.fromString(migrationJob.getId())))
-        .returning())
+    SqlCondition byId = SqlCondition.of(ID + " = ?", UUID.fromString(migrationJob.getId()));
+    return getQueryExecutor(tenantId).execute(toColumnValues(migrationJob).toUpdate(TABLE, byId).append(" RETURNING *"))
       .compose(rows -> rows.rowCount() > 0 ? Future.succeededFuture(migrationJob)
         : Future.failedFuture(new NotFoundException(format(JOB_NOT_FOUND_MSG, migrationJob.getId()))));
   }
@@ -69,9 +72,8 @@ public class AsyncMigrationJobDaoImpl implements AsyncMigrationJobDao {
   @Override
   public Future<Optional<AsyncMigrationJob>> getJobInProgress(String tenantId) {
     LOG.trace("getJobInProgress:: Searching async migration job  status for tenant {}", tenantId);
-    return getQueryExecutor(tenantId).execute(dsl -> dsl
-        .selectFrom(ASYNC_MIGRATION_JOBS)
-        .where(ASYNC_MIGRATION_JOBS.STATUS.eq(MigrationJobStatus.IN_PROGRESS)))
+    return getQueryExecutor(tenantId).execute(Sql.of(SELECT_ALL + " WHERE " + STATUS + " = ?::" + STATUS_TYPE,
+        AsyncMigrationJob.Status.IN_PROGRESS.value()))
       .map(rows -> rows.size() > 0
         ? Optional.of(mapRowToAsyncMigrationJob(rows.iterator().next())) : Optional.empty());
   }
@@ -80,45 +82,36 @@ public class AsyncMigrationJobDaoImpl implements AsyncMigrationJobDao {
     return postgresClientFactory.getQueryExecutor(tenantId);
   }
 
-  private AsyncMigrationJobsRecord mapToDatabaseRecord(AsyncMigrationJob migrationJob) {
-    AsyncMigrationJobsRecord asyncMigrationJobsDbRecord = new AsyncMigrationJobsRecord();
-    asyncMigrationJobsDbRecord.setMigrations(migrationJob.getMigrations().toArray(new String[0]));
-
-    if (migrationJob.getId() != null) {
-      asyncMigrationJobsDbRecord.setId(UUID.fromString(migrationJob.getId()));
-    }
-    if (migrationJob.getStatus() != null) {
-      asyncMigrationJobsDbRecord.setStatus(MigrationJobStatus.valueOf(migrationJob.getStatus().toString()));
-    }
-    if (migrationJob.getStartedDate() != null) {
-      asyncMigrationJobsDbRecord.setStartedDate(migrationJob.getStartedDate().toInstant().atOffset(ZoneOffset.UTC));
-    }
-    if (migrationJob.getCompletedDate() != null) {
-      asyncMigrationJobsDbRecord.setCompletedDate(migrationJob.getCompletedDate().toInstant().atOffset(ZoneOffset.UTC));
-    }
-    if (migrationJob.getErrorMessage() != null) {
-      asyncMigrationJobsDbRecord.setError(migrationJob.getErrorMessage());
-    }
-    return asyncMigrationJobsDbRecord;
+  /**
+   * The columns of the properties that are set, so that the others are not overwritten.
+   */
+  private ColumnValues toColumnValues(AsyncMigrationJob migrationJob) {
+    return ColumnValues.skippingNulls()
+      .set(ID, uuidOrNull(migrationJob.getId()))
+      .set(MIGRATIONS, migrationJob.getMigrations().toArray(new String[0]))
+      .set(STATUS, migrationJob.getStatus() != null ? migrationJob.getStatus().value() : null, STATUS_TYPE)
+      .set(STARTED_DATE, toOffsetDateTime(migrationJob.getStartedDate()))
+      .set(COMPLETED_DATE, toOffsetDateTime(migrationJob.getCompletedDate()))
+      .set(ERROR, migrationJob.getErrorMessage());
   }
 
   private AsyncMigrationJob mapRowToAsyncMigrationJob(Row row) {
     AsyncMigrationJob asyncMigrationJob = new AsyncMigrationJob()
-      .withId(row.getUUID(ASYNC_MIGRATION_JOBS.ID.getName()).toString())
-      .withMigrations(Arrays.asList(row.getArrayOfStrings(ASYNC_MIGRATION_JOBS.MIGRATIONS.getName())))
-      .withErrorMessage(row.getString(ASYNC_MIGRATION_JOBS.ERROR.getName()))
+      .withId(row.getUUID(ID).toString())
+      .withMigrations(Arrays.asList(row.getArrayOfStrings(MIGRATIONS)))
+      .withErrorMessage(row.getString(ERROR))
       .withStatus(Arrays.stream(AsyncMigrationJob.Status.values())
-        .filter(s -> s.value().equals(row.getString(ASYNC_MIGRATION_JOBS.STATUS.getName())))
+        .filter(s -> s.value().equals(row.getString(STATUS)))
         .findFirst()
         .orElse(null));
 
-    if (row.getOffsetDateTime(ASYNC_MIGRATION_JOBS.STARTED_DATE.getName()) != null) {
+    if (row.getOffsetDateTime(STARTED_DATE) != null) {
       asyncMigrationJob.withStartedDate(
-        Date.from(row.getOffsetDateTime(ASYNC_MIGRATION_JOBS.STARTED_DATE.getName()).toInstant()));
+        Date.from(row.getOffsetDateTime(STARTED_DATE).toInstant()));
     }
-    if (row.getOffsetDateTime(ASYNC_MIGRATION_JOBS.COMPLETED_DATE.getName()) != null) {
+    if (row.getOffsetDateTime(COMPLETED_DATE) != null) {
       asyncMigrationJob.withCompletedDate(
-        Date.from(row.getOffsetDateTime(ASYNC_MIGRATION_JOBS.COMPLETED_DATE.getName()).toInstant()));
+        Date.from(row.getOffsetDateTime(COMPLETED_DATE).toInstant()));
     }
     return asyncMigrationJob;
   }

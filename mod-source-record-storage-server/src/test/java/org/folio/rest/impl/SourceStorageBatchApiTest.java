@@ -11,6 +11,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -47,6 +48,7 @@ import org.hamcrest.Matcher;
 import org.hamcrest.Matchers;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 public class SourceStorageBatchApiTest extends AbstractRestVerticleTest {
@@ -909,6 +911,96 @@ public class SourceStorageBatchApiTest extends AbstractRestVerticleTest {
       .body("parsedRecords.size()", is(updated.size()))
       .body("errorMessages.size()", is(0))
       .body("totalRecords", is(updated.size()));
+  }
+
+  @DisplayName("should not return a formatted content when records are posted")
+  @Test
+  void shouldNotReturnFormattedContent_whenRecordsArePosted() {
+    // arrange
+    RecordCollection recordCollection = marcBibRecordsWithStaleFormattedContent();
+
+    // act
+    var response = RestAssured.given()
+      .spec(spec)
+      .body(recordCollection)
+      .when()
+      .post(SOURCE_STORAGE_BATCH_RECORDS_PATH);
+
+    // assert
+    response.then()
+      .statusCode(HttpStatus.SC_CREATED)
+      .body("errorMessages.size()", is(0))
+      .body("records*.parsedRecord.content", everyItem(notNullValue()))
+      .body("records*.parsedRecord.formattedContent", everyItem(nullValue()));
+  }
+
+  @DisplayName("should not return a formatted content when parsed records are updated")
+  @Test
+  void shouldNotReturnFormattedContent_whenParsedRecordsAreUpdated() {
+    // arrange
+    RecordCollection recordCollection = marcBibRecordsWithStaleFormattedContent();
+    RestAssured.given()
+      .spec(spec)
+      .body(recordCollection)
+      .when()
+      .post(SOURCE_STORAGE_BATCH_RECORDS_PATH)
+      .then()
+      .statusCode(HttpStatus.SC_CREATED);
+    recordCollection.getRecords()
+      .forEach(sourceRecord -> sourceRecord.getParsedRecord().setFormattedContent("stale"));
+
+    // act
+    var response = RestAssured.given()
+      .spec(spec)
+      .body(recordCollection)
+      .when()
+      .put(SOURCE_STORAGE_BATCH_PARSED_RECORDS_PATH);
+
+    // assert
+    response.then()
+      .statusCode(HttpStatus.SC_OK)
+      .body("errorMessages.size()", is(0))
+      .body("parsedRecords.size()", is(recordCollection.getRecords().size()))
+      .body("parsedRecords*.formattedContent", everyItem(nullValue()));
+  }
+
+  @DisplayName("should update parsed records when a record has no id")
+  @Test
+  void shouldUpdateParsedRecords_whenRecordHasNoId() {
+    // arrange
+    RecordCollection recordCollection = marcBibRecordsWithStaleFormattedContent();
+    RestAssured.given()
+      .spec(spec)
+      .body(recordCollection)
+      .when()
+      .post(SOURCE_STORAGE_BATCH_RECORDS_PATH)
+      .then()
+      .statusCode(HttpStatus.SC_CREATED);
+    recordCollection.getRecords().getFirst().setId(null);
+
+    // act
+    var response = RestAssured.given()
+      .spec(spec)
+      .body(recordCollection)
+      .when()
+      .put(SOURCE_STORAGE_BATCH_PARSED_RECORDS_PATH);
+
+    // assert
+    response.then()
+      .statusCode(HttpStatus.SC_OK)
+      .body("errorMessages.size()", is(0))
+      .body("parsedRecords.size()", is(recordCollection.getRecords().size()));
+  }
+
+  private static RecordCollection marcBibRecordsWithStaleFormattedContent() {
+    List<Record> records = TestMocks.getRecords().stream()
+      .filter(sourceRecord -> sourceRecord.getRecordType().equals(RecordType.MARC_BIB))
+      .map(sourceRecord -> sourceRecord.withSnapshotId(TestMocks.getSnapshot(0).getJobExecutionId()))
+      .toList();
+    records.forEach(sourceRecord -> sourceRecord.getParsedRecord().setFormattedContent("stale"));
+    return new RecordCollection()
+      .withRecords(records)
+      .withTotalRecords(records.size());
   }
 
   @Test

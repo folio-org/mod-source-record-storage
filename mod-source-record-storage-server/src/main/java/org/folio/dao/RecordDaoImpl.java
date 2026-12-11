@@ -38,6 +38,7 @@ import io.vertx.sqlclient.Row;
 import io.vertx.core.streams.WriteStream;
 import io.vertx.sqlclient.Pool;
 import io.vertx.sqlclient.RowStream;
+import java.time.Clock;
 import java.util.function.Supplier;
 import org.folio.dao.util.MappedWriteStream;
 
@@ -138,7 +139,6 @@ public class RecordDaoImpl implements RecordDao {
   private static final String MARC_ID = "marc_id";
   private static final String VERSION = "version";
   private static final String HRID = "hrid";
-  private static final String CONTENT = "content";
   private static final String COUNT = "count";
   private static final String EXTERNAL_ID = "external_id";
   private static final String MARC_INDEXERS_PARTITION_PREFIX = "marc_indexers_";
@@ -624,14 +624,14 @@ public class RecordDaoImpl implements RecordDao {
   @Override
   public Future<Optional<Record>> getRecordByCondition(QueryExecutor queryExecutor, SqlCondition condition) {
     return RecordDaoUtil.findByCondition(queryExecutor, condition)
-      .compose(record -> lookupAssociatedRecords(queryExecutor, record, true));
+      .compose(rec -> lookupAssociatedRecords(queryExecutor, rec, true));
   }
 
   @Override
-  public Future<Record> saveRecord(Record record, Map<String, String> okapiHeaders) {
+  public Future<Record> saveRecord(Record rec, Map<String, String> okapiHeaders) {
     var tenantId = okapiHeaders.get(XOkapiHeaders.TENANT);
-    LOG.trace("saveRecord:: Saving {} record {} for tenant {}", record.getRecordType(), record.getId(), tenantId);
-    return getQueryExecutor(tenantId).transaction(queryExecutor -> saveRecord(queryExecutor, record, okapiHeaders));
+    LOG.trace("saveRecord:: Saving {} record {} for tenant {}", rec.getRecordType(), rec.getId(), tenantId);
+    return getQueryExecutor(tenantId).transaction(queryExecutor -> saveRecord(queryExecutor, rec, okapiHeaders));
   }
 
   @Override
@@ -888,11 +888,11 @@ public class RecordDaoImpl implements RecordDao {
    * @return the content of the parsed record as JSON text, to write the content that was checked
    * @throws FormatRecordException when the record cannot be read as its type
    */
-  private static String validateParsedRecord(RecordType recordType, Record record) throws FormatRecordException {
-    ParsedRecord parsedRecord = record.getParsedRecord();
+  private static String validateParsedRecord(RecordType recordType, Record rec) throws FormatRecordException {
+    ParsedRecord parsedRecord = rec.getParsedRecord();
     parsedRecord.setFormattedContent(null);
     String content = ParsedRecordDaoUtil.contentAsJson(parsedRecord.getContent());
-    recordType.validateRecord(record, content);
+    recordType.validateRecord(rec, content);
     return content;
   }
 
@@ -938,43 +938,43 @@ public class RecordDaoImpl implements RecordDao {
       .map(RecordDaoUtil::ensureRecordHasMatchedId)
       .map(RecordDaoUtil::ensureRecordHasSuppressDiscovery)
       .map(RecordDaoUtil::ensureRecordForeignKeys)
-      .forEach(record -> {
+      .forEach(rec -> {
         // collect unique matched ids to query to determine generation
-        matchedIds.add(UUID.fromString(record.getMatchedId()));
+        matchedIds.add(UUID.fromString(rec.getMatchedId()));
 
-        validateRecordType(record, recordType);
+        validateRecordType(rec, recordType);
 
         // if record has parsed record, validate it and write the content that was validated
-        if (Objects.nonNull(record.getParsedRecord())) {
+        if (Objects.nonNull(rec.getParsedRecord())) {
           try {
-            String content = validateParsedRecord(recordType, record);
-            UUID parsedRecordId = uuidOrNull(record.getParsedRecord().getId());
+            String content = validateParsedRecord(recordType, rec);
+            UUID parsedRecordId = uuidOrNull(rec.getParsedRecord().getId());
             dbParsedRecords.add(ParsedRecordDaoUtil.toUpsert(recordType, parsedRecordId, content));
           } catch (Exception e) {
             // create error record and remove from record
-            Object content = Optional.ofNullable(record.getParsedRecord())
+            Object content = Optional.ofNullable(rec.getParsedRecord())
               .map(ParsedRecord::getContent)
               .orElse(null);
             var errorRecord = new ErrorRecord()
-              .withId(record.getId())
+              .withId(rec.getId())
               .withDescription(e.getMessage())
               .withContent(content);
-            errorMessages.add(format(INVALID_PARSED_RECORD_MESSAGE_TEMPLATE, record.getId(), e.getMessage()));
-            record.withErrorRecord(errorRecord)
+            errorMessages.add(format(INVALID_PARSED_RECORD_MESSAGE_TEMPLATE, rec.getId(), e.getMessage()));
+            rec.withErrorRecord(errorRecord)
               .withParsedRecord(null)
               .withLeaderRecordStatus(null);
           }
         }
 
-        if (Objects.nonNull(record.getRawRecord())) {
-          dbRawRecords.add(RawRecordDaoUtil.toUpsert(record.getRawRecord()));
+        if (Objects.nonNull(rec.getRawRecord())) {
+          dbRawRecords.add(RawRecordDaoUtil.toUpsert(rec.getRawRecord()));
         }
 
-        if (Objects.nonNull(record.getErrorRecord())) {
-          dbErrorRecords.add(ErrorRecordDaoUtil.toUpsert(record.getErrorRecord()));
+        if (Objects.nonNull(rec.getErrorRecord())) {
+          dbErrorRecords.add(ErrorRecordDaoUtil.toUpsert(rec.getErrorRecord()));
         }
 
-        dbRecords.add(record);
+        dbRecords.add(rec);
       });
 
     return new RecordsToSave(matchedIds, dbRecords, dbRawRecords, dbParsedRecords, dbErrorRecords, errorMessages);
@@ -1022,14 +1022,14 @@ public class RecordDaoImpl implements RecordDao {
   }
 
   @Override
-  public Future<Record> updateRecord(Record record, Map<String, String> okapiHeaders) {
+  public Future<Record> updateRecord(Record rec, Map<String, String> okapiHeaders) {
     var tenantId = okapiHeaders.get(XOkapiHeaders.TENANT);
-    LOG.trace("updateRecord:: Updating {} record {} for tenant {}", record.getRecordType(), record.getId(), tenantId);
-    return getQueryExecutor(tenantId).transaction(queryExecutor -> getRecordById(queryExecutor, record.getId())
+    LOG.trace("updateRecord:: Updating {} record {} for tenant {}", rec.getRecordType(), rec.getId(), tenantId);
+    return getQueryExecutor(tenantId).transaction(queryExecutor -> getRecordById(queryExecutor, rec.getId())
       .compose(optionalRecord -> optionalRecord
-        .map(oldRecord -> insertOrUpdateRecord(queryExecutor, record)
+        .map(oldRecord -> insertOrUpdateRecord(queryExecutor, rec)
           .onSuccess(updatedRecord -> recordDomainEventPublisher.publishRecordUpdated(oldRecord, updatedRecord, okapiHeaders)))
-        .orElse(Future.failedFuture(new NotFoundException(format(RECORD_NOT_FOUND_TEMPLATE, record.getId()))))));
+        .orElse(Future.failedFuture(new NotFoundException(format(RECORD_NOT_FOUND_TEMPLATE, rec.getId()))))));
   }
 
   @Override
@@ -1106,7 +1106,7 @@ public class RecordDaoImpl implements RecordDao {
   }
 
   @Override
-  public Future<Integer> calculateGeneration(QueryExecutor queryExecutor, Record record) {
+  public Future<Integer> calculateGeneration(QueryExecutor queryExecutor, Record rec) {
     String snapshotIdColumn = column(SnapshotsTable.TABLE, SnapshotsTable.ID);
     return queryExecutor.execute(Sql.of(
         "SELECT MAX(" + qualified(RecordsTable.GENERATION) + ") AS " + quote(RecordsTable.GENERATION)
@@ -1116,7 +1116,7 @@ public class RecordDaoImpl implements RecordDao {
           + " AND " + column(SnapshotsTable.TABLE, SnapshotsTable.UPDATED_DATE)
           + " < (SELECT " + column(SnapshotsTable.TABLE, SnapshotsTable.PROCESSING_STARTED_DATE)
           + " FROM " + SNAPSHOTS + " WHERE " + snapshotIdColumn + " = ?)",
-        UUID.fromString(record.getMatchedId()), UUID.fromString(record.getSnapshotId())))
+        UUID.fromString(rec.getMatchedId()), UUID.fromString(rec.getSnapshotId())))
       .map(rowSet -> {
         Integer generation = rowSet.iterator().next().getInteger(RecordsTable.GENERATION);
         return Objects.nonNull(generation) ? ++generation : 0;
@@ -1124,20 +1124,20 @@ public class RecordDaoImpl implements RecordDao {
   }
 
   @Override
-  public Future<ParsedRecord> updateParsedRecord(Record record, Map<String, String> okapiHeaders) {
+  public Future<ParsedRecord> updateParsedRecord(Record rec, Map<String, String> okapiHeaders) {
     var tenantId = okapiHeaders.get(XOkapiHeaders.TENANT);
-    LOG.trace("updateParsedRecord:: Updating {} record {} for tenant {}", record.getRecordType(),
-      record.getId(), tenantId);
+    LOG.trace("updateParsedRecord:: Updating {} record {} for tenant {}", rec.getRecordType(),
+      rec.getId(), tenantId);
     return getQueryExecutor(tenantId)
-      .transaction(queryExecutor -> getRecordById(queryExecutor, record.getId())
+      .transaction(queryExecutor -> getRecordById(queryExecutor, rec.getId())
       .compose(optionalRecord -> optionalRecord.map(oldRecord ->
-          updateExternalIdsForRecord(queryExecutor, record).compose(updatedRecord ->
-            ParsedRecordDaoUtil.update(queryExecutor, record.getParsedRecord(), ParsedRecordDaoUtil.toRecordType(record))
+          updateExternalIdsForRecord(queryExecutor, rec).compose(updatedRecord ->
+            ParsedRecordDaoUtil.update(queryExecutor, rec.getParsedRecord(), ParsedRecordDaoUtil.toRecordType(rec))
               .onSuccess(v -> recordDomainEventPublisher
-                .publishRecordUpdated(oldRecord, updatedRecord.withParsedRecord(record.getParsedRecord()), okapiHeaders))
-              .map(v -> record.getParsedRecord()))
+                .publishRecordUpdated(oldRecord, updatedRecord.withParsedRecord(rec.getParsedRecord()), okapiHeaders))
+              .map(v -> rec.getParsedRecord()))
         )
-        .orElse(Future.failedFuture(new NotFoundException(format(RECORD_NOT_FOUND_TEMPLATE, record.getId()))))));
+        .orElse(Future.failedFuture(new NotFoundException(format(RECORD_NOT_FOUND_TEMPLATE, rec.getId()))))));
   }
 
   @Override
@@ -1355,7 +1355,7 @@ public class RecordDaoImpl implements RecordDao {
     return getQueryExecutor(tenantId)
       .transaction(queryExecutor -> getRecordByExternalId(queryExecutor, id, idType)
         .compose(optionalRecord -> optionalRecord
-          .map(record -> RecordDaoUtil.update(queryExecutor, record.withAdditionalInfo(record.getAdditionalInfo().withSuppressDiscovery(suppress))))
+          .map(rec -> RecordDaoUtil.update(queryExecutor, rec.withAdditionalInfo(rec.getAdditionalInfo().withSuppressDiscovery(suppress))))
           .orElse(Future.failedFuture(new NotFoundException(format(RECORD_NOT_FOUND_BY_ID_TYPE, idType, id))))))
       .map(u -> true);
   }
@@ -1391,7 +1391,7 @@ public class RecordDaoImpl implements RecordDao {
         + " WHERE " + qualified(RecordsTable.STATE) + " = ?::" + RecordsTable.STATE_TYPE
         + " AND " + qualified(RecordsTable.UPDATED_DATE) + " <= ?"
         + " ORDER BY " + qualified(RecordsTable.CREATED_DATE) + " ASC",
-      Record.State.DELETED.value(), OffsetDateTime.now().minusDays(lastUpdatedDays));
+      Record.State.DELETED.value(), OffsetDateTime.now(Clock.systemDefaultZone()).minusDays(lastUpdatedDays));
     if (limit > 0) {
       selectIdsForDeleteQuery = selectIdsForDeleteQuery.append(" LIMIT ?", limit);
     }
@@ -1479,18 +1479,18 @@ public class RecordDaoImpl implements RecordDao {
       }));
   }
 
-  private Future<Record> updateMarcAuthorityRecordWithDeletedState(QueryExecutor queryExecutor, Record record) {
-    record.withState(Record.State.DELETED);
-    if (Objects.nonNull(record.getParsedRecord())) {
-      record.getParsedRecord().setId(record.getId());
-      ParsedRecordDaoUtil.updateLeaderStatus(record.getParsedRecord(), 'd');
-      return ParsedRecordDaoUtil.update(queryExecutor, record.getParsedRecord(), ParsedRecordDaoUtil.toRecordType(record))
+  private Future<Record> updateMarcAuthorityRecordWithDeletedState(QueryExecutor queryExecutor, Record rec) {
+    rec.withState(Record.State.DELETED);
+    if (Objects.nonNull(rec.getParsedRecord())) {
+      rec.getParsedRecord().setId(rec.getId());
+      ParsedRecordDaoUtil.updateLeaderStatus(rec.getParsedRecord(), 'd');
+      return ParsedRecordDaoUtil.update(queryExecutor, rec.getParsedRecord(), ParsedRecordDaoUtil.toRecordType(rec))
         .compose(parsedRecord -> {
-          record.withLeaderRecordStatus(ParsedRecordDaoUtil.getLeaderStatus(record.getParsedRecord()));
-          return RecordDaoUtil.update(queryExecutor, record);
+          rec.withLeaderRecordStatus(ParsedRecordDaoUtil.getLeaderStatus(rec.getParsedRecord()));
+          return RecordDaoUtil.update(queryExecutor, rec);
         });
     }
-    return RecordDaoUtil.update(queryExecutor, record);
+    return RecordDaoUtil.update(queryExecutor, rec);
   }
 
   private static String parsedRecordColumn(RecordType recordType, String column) {
@@ -1568,78 +1568,79 @@ public class RecordDaoImpl implements RecordDao {
         })));
   }
 
-  private Future<Optional<Record>> lookupAssociatedRecords(QueryExecutor queryExecutor, Optional<Record> record,
+  private Future<Optional<Record>> lookupAssociatedRecords(QueryExecutor queryExecutor, Optional<Record> rec,
                                                            boolean includeErrorRecord) {
-    if (record.isPresent()) {
-      return lookupAssociatedRecords(queryExecutor, record.get(), includeErrorRecord).map(Optional::of);
+    if (rec.isPresent()) {
+      return lookupAssociatedRecords(queryExecutor, rec.get(), includeErrorRecord).map(Optional::of);
     }
-    return Future.succeededFuture(record);
+    return Future.succeededFuture(rec);
   }
 
-  private Future<Record> lookupAssociatedRecords(QueryExecutor queryExecutor, Record record, boolean includeErrorRecord) {
+  private Future<Record> lookupAssociatedRecords(QueryExecutor queryExecutor, Record rec, boolean includeErrorRecord) {
     List<Future<Record>> futures = new ArrayList<>();
-    futures.add(RawRecordDaoUtil.findById(queryExecutor, record.getId()).map(rr -> {
-      rr.ifPresent(record::withRawRecord);
-      return record;
+    futures.add(RawRecordDaoUtil.findById(queryExecutor, rec.getId()).map(rr -> {
+      rr.ifPresent(rec::withRawRecord);
+      return rec;
     }));
-    futures.add(ParsedRecordDaoUtil.findById(queryExecutor, record.getId(), ParsedRecordDaoUtil.toRecordType(record)).map(pr -> {
-      pr.ifPresent(record::withParsedRecord);
-      return record;
+    futures.add(ParsedRecordDaoUtil.findById(queryExecutor, rec.getId(), ParsedRecordDaoUtil.toRecordType(rec)).map(pr -> {
+      pr.ifPresent(rec::withParsedRecord);
+      return rec;
     }));
     if (includeErrorRecord) {
-      futures.add(ErrorRecordDaoUtil.findById(queryExecutor, record.getId()).map(er -> {
-        er.ifPresent(record::withErrorRecord);
-        return record;
+      futures.add(ErrorRecordDaoUtil.findById(queryExecutor, rec.getId()).map(er -> {
+        er.ifPresent(rec::withErrorRecord);
+        return rec;
       }));
     }
-    return Future.all(futures).map(res -> record);
+    return Future.all(futures).map(res -> rec);
   }
 
-  private Future<Record> insertOrUpdateRecord(QueryExecutor queryExecutor, Record record) {
-    return RawRecordDaoUtil.save(queryExecutor, record.getRawRecord())
+  private Future<Record> insertOrUpdateRecord(QueryExecutor queryExecutor, Record rec) {
+    return RawRecordDaoUtil.save(queryExecutor, rec.getRawRecord())
       .compose(rawRecord -> {
-        if (Objects.nonNull(record.getParsedRecord())) {
-          return insertOrUpdateParsedRecord(queryExecutor, record);
+        if (Objects.nonNull(rec.getParsedRecord())) {
+          return insertOrUpdateParsedRecord(queryExecutor, rec);
         }
         return Future.succeededFuture(null);
       })
       .compose(parsedRecord -> {
-        if (Objects.nonNull(record.getErrorRecord())) {
-          return ErrorRecordDaoUtil.save(queryExecutor, record.getErrorRecord());
+        if (Objects.nonNull(rec.getErrorRecord())) {
+          return ErrorRecordDaoUtil.save(queryExecutor, rec.getErrorRecord());
         }
         return Future.succeededFuture(null);
       })
-      .compose(errorRecord -> RecordDaoUtil.save(queryExecutor, record)).map(savedRecord -> {
-        if (Objects.nonNull(record.getRawRecord())) {
-          savedRecord.withRawRecord(record.getRawRecord());
+      .compose(errorRecord -> RecordDaoUtil.save(queryExecutor, rec)).map(savedRecord -> {
+        if (Objects.nonNull(rec.getRawRecord())) {
+          savedRecord.withRawRecord(rec.getRawRecord());
         }
-        if (Objects.nonNull(record.getParsedRecord())) {
-          savedRecord.withParsedRecord(record.getParsedRecord());
+        if (Objects.nonNull(rec.getParsedRecord())) {
+          savedRecord.withParsedRecord(rec.getParsedRecord());
         }
-        if (Objects.nonNull(record.getErrorRecord())) {
-          savedRecord.withErrorRecord(record.getErrorRecord());
+        if (Objects.nonNull(rec.getErrorRecord())) {
+          savedRecord.withErrorRecord(rec.getErrorRecord());
         }
         return savedRecord;
       });
   }
 
-  private Future<ParsedRecord> insertOrUpdateParsedRecord(QueryExecutor queryExecutor, Record record) {
+  private Future<ParsedRecord> insertOrUpdateParsedRecord(QueryExecutor queryExecutor, Record sourceRecord) {
     try {
-      LOG.trace("insertOrUpdateParsedRecord:: Inserting or updating {} parsed record", record.getRecordType());
-      RecordType recordType = toRecordType(record.getRecordType().name());
-      validateParsedRecord(recordType, record);
-      return ParsedRecordDaoUtil.save(queryExecutor, record.getParsedRecord(), ParsedRecordDaoUtil.toRecordType(record))
+      LOG.trace("insertOrUpdateParsedRecord:: Inserting or updating {} parsed record", sourceRecord.getRecordType());
+      RecordType recordType = toRecordType(sourceRecord.getRecordType().name());
+      validateParsedRecord(recordType, sourceRecord);
+      return ParsedRecordDaoUtil.save(queryExecutor, sourceRecord.getParsedRecord(),
+          ParsedRecordDaoUtil.toRecordType(sourceRecord))
         .map(parsedRecord -> {
-          record.withLeaderRecordStatus(ParsedRecordDaoUtil.getLeaderStatus(record.getParsedRecord()));
+          sourceRecord.withLeaderRecordStatus(ParsedRecordDaoUtil.getLeaderStatus(sourceRecord.getParsedRecord()));
           return parsedRecord;
         });
     } catch (Exception e) {
-      LOG.warn("insertOrUpdateParsedRecord:: Invalid {} record", record.getRecordType(), e);
-      record.withErrorRecord(new ErrorRecord()
-        .withId(record.getId())
+      LOG.warn("insertOrUpdateParsedRecord:: Invalid {} record", sourceRecord.getRecordType(), e);
+      sourceRecord.withErrorRecord(new ErrorRecord()
+        .withId(sourceRecord.getId())
         .withDescription(e.getMessage())
-        .withContent(record.getParsedRecord().getContent()));
-      record.withParsedRecord(null)
+        .withContent(sourceRecord.getParsedRecord().getContent()));
+      sourceRecord.withParsedRecord(null)
         .withLeaderRecordStatus(null);
       return Future.succeededFuture(null);
     }
@@ -1787,8 +1788,8 @@ public class RecordDaoImpl implements RecordDao {
    * matchedId is stable across generations; id is a per-version identifier used as a fallback
    * only for the rare case where matchedId is not populated.
    */
-  private static String recordKey(Record record) {
-    return record.getMatchedId() != null ? record.getMatchedId() : record.getId();
+  private static String recordKey(Record rec) {
+    return rec.getMatchedId() != null ? rec.getMatchedId() : rec.getId();
   }
 
   private StrippedParsedRecord toStrippedParsedRecord(Row row) {

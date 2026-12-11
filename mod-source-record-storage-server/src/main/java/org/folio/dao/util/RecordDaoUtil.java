@@ -5,7 +5,6 @@ import static com.google.common.base.CaseFormat.LOWER_UNDERSCORE;
 import static java.lang.String.format;
 import static org.folio.dao.sql.SqlValues.toOffsetDateTime;
 import static org.folio.dao.sql.SqlValues.uuidOrNull;
-
 import static org.folio.dao.table.RecordsTable.CREATED_BY_USER_ID;
 import static org.folio.dao.table.RecordsTable.CREATED_DATE;
 import static org.folio.dao.table.RecordsTable.EXTERNAL_HRID;
@@ -26,6 +25,9 @@ import static org.folio.dao.table.RecordsTable.UPDATED_BY_USER_ID;
 import static org.folio.dao.table.RecordsTable.UPDATED_DATE;
 import static org.folio.dao.table.RecordsTable.qualified;
 
+import io.vertx.core.Future;
+import io.vertx.sqlclient.Row;
+import io.vertx.sqlclient.RowSet;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
@@ -35,27 +37,22 @@ import java.util.UUID;
 import java.util.function.Function;
 import javax.ws.rs.BadRequestException;
 import javax.ws.rs.NotFoundException;
-
-import io.vertx.core.Future;
-import io.vertx.sqlclient.Row;
-import io.vertx.sqlclient.RowSet;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.folio.dao.sql.ColumnValues;
 import org.folio.dao.sql.Sql;
 import org.folio.dao.sql.SqlCondition;
 import org.folio.dao.util.executor.QueryExecutor;
-import org.folio.rest.jaxrs.model.StrippedParsedRecord;
-
 import org.folio.rest.jaxrs.model.AdditionalInfo;
 import org.folio.rest.jaxrs.model.ExternalIdsHolder;
 import org.folio.rest.jaxrs.model.Metadata;
 import org.folio.rest.jaxrs.model.Record;
 import org.folio.rest.jaxrs.model.Record.State;
 import org.folio.rest.jaxrs.model.SourceRecord;
+import org.folio.rest.jaxrs.model.StrippedParsedRecord;
 
 /**
- * Utility class for managing {@link Record}
+ * Utility class for managing {@link Record}.
  */
 public final class RecordDaoUtil {
 
@@ -65,36 +62,36 @@ public final class RecordDaoUtil {
   private static final String LIKE_OPERATOR = "%";
   private static final List<String> DELETED_LEADER_RECORD_STATUS = Arrays.asList("d", "s", "x");
 
-  private RecordDaoUtil() {}
+  private RecordDaoUtil() { }
 
   /**
-   * Get {@link SqlCondition} for provided external id and {@link IdType}
+   * Get {@link SqlCondition} for provided external id and {@link IdType}.
    *
    * @param externalId external id
    * @param idType     external id type
    * @return condition
    */
   public static SqlCondition getExternalIdCondition(String externalId, IdType idType) {
-    return getIdCondition(idType, column -> SqlCondition.of(column + " = ?", toUUID(externalId)));
+    return getIdCondition(idType, column -> SqlCondition.of(column + " = ?", toUuid(externalId)));
   }
 
   /**
-   * Get {@link SqlCondition} where in external list ids and {@link IdType}
+   * Get {@link SqlCondition} where in external list ids and {@link IdType}.
    *
    * @param externalIds list of external id
    * @param idType      external id type
    * @return condition
    */
   public static SqlCondition getExternalIdsCondition(List<String> externalIds, IdType idType) {
-    return getIdCondition(idType, column -> SqlCondition.of(column + " = ANY(?)", (Object) toUUIDs(externalIds)));
+    return getIdCondition(idType, column -> SqlCondition.of(column + " = ANY(?)", (Object) toUuids(externalIds)));
   }
 
   /**
-   * Get {@link SqlCondition} where in external list ids and {@link IdType} and match by qualifier value
+   * Get {@link SqlCondition} where in external list ids and {@link IdType} and match by qualifier value.
    *
    * @param externalIds list of external id
    * @param idType      external id type
-   * @param qualifier qualifier type and value
+   * @param qualifier   qualifier type and value
    * @return condition
    */
   public static SqlCondition getExternalIdsConditionWithQualifier(List<String> externalIds, IdType idType,
@@ -103,13 +100,13 @@ public final class RecordDaoUtil {
     // the id columns are uuid: the qualifier matches their text
     Record.RecordType recordType = getRecordType(idType);
     SqlCondition condition = getIdCondition(idType,
-      column -> SqlCondition.of(column + " = ANY(?)", (Object) toUUIDs(externalIds))
+      column -> SqlCondition.of(column + " = ANY(?)", (Object) toUuids(externalIds))
         .and(buildQualifierCondition("CAST(" + column + " AS varchar)", qualifier)));
     return recordType == null ? condition : condition.and(filterRecordByType(recordType));
   }
 
   /**
-   * Count query by {@link SqlCondition}
+   * Count query by {@link SqlCondition}.
    *
    * @param queryExecutor query executor
    * @param condition     condition
@@ -121,7 +118,7 @@ public final class RecordDaoUtil {
   }
 
   /**
-   * Searches for {@link Record} by {@link SqlCondition} using {@link QueryExecutor}
+   * Searches for {@link Record} by {@link SqlCondition} using {@link QueryExecutor}.
    *
    * @param queryExecutor query executor
    * @param condition     condition
@@ -135,41 +132,41 @@ public final class RecordDaoUtil {
   }
 
   /**
-   * Searches for {@link Record} by id using {@link QueryExecutor}
+   * Searches for {@link Record} by id using {@link QueryExecutor}.
    *
    * @param queryExecutor query executor
    * @param id            id
    * @return future with optional Record
    */
   public static Future<Optional<Record>> findById(QueryExecutor queryExecutor, String id) {
-    return queryExecutor.execute(Sql.of(SELECT_ALL + " WHERE " + qualified(ID) + " = ?", toUUID(id)))
+    return queryExecutor.execute(Sql.of(SELECT_ALL + " WHERE " + qualified(ID) + " = ?", toUuid(id)))
       .map(RecordDaoUtil::toSingleOptionalRecord);
   }
 
   /**
-   * Saves {@link Record} to the db using {@link QueryExecutor}
+   * Saves {@link Record} to the db using {@link QueryExecutor}.
    *
    * @param queryExecutor query executor
-   * @param record        record
+   * @param rec           record
    * @return future with updated Record
    */
-  public static Future<Record> save(QueryExecutor queryExecutor, Record record) {
-    return queryExecutor.execute(toColumnValues(record, false, record.getGeneration())
+  public static Future<Record> save(QueryExecutor queryExecutor, Record rec) {
+    return queryExecutor.execute(toColumnValues(rec, false, rec.getGeneration())
         .toUpsert(TABLE, ID)
         .append(" RETURNING *"))
       .map(RecordDaoUtil::toSingleRecord);
   }
 
   /**
-   * Updates {@link Record} to the db using {@link QueryExecutor}
+   * Updates {@link Record} to the db using {@link QueryExecutor}.
    *
    * @param queryExecutor query executor
-   * @param record        record to update
+   * @param rec           record to update
    * @return future of updated Record
    */
-  public static Future<Record> update(QueryExecutor queryExecutor, Record record) {
-    SqlCondition byId = SqlCondition.of(qualified(ID) + " = ?", toUUID(record.getId()));
-    return queryExecutor.execute(toColumnValues(record, false, record.getGeneration())
+  public static Future<Record> update(QueryExecutor queryExecutor, Record rec) {
+    SqlCondition byId = SqlCondition.of(qualified(ID) + " = ?", toUuid(rec.getId()));
+    return queryExecutor.execute(toColumnValues(rec, false, rec.getGeneration())
         .toUpdate(TABLE, byId)
         .append(" RETURNING *"))
       .map(RecordDaoUtil::toSingleOptionalRecord)
@@ -177,84 +174,85 @@ public final class RecordDaoUtil {
         if (optionalRecord.isPresent()) {
           return optionalRecord.get();
         }
-        throw new NotFoundException(format(RECORD_NOT_FOUND_TEMPLATE, record.getId()));
+        throw new NotFoundException(format(RECORD_NOT_FOUND_TEMPLATE, rec.getId()));
       });
   }
 
   /**
    * Make sure record has id.
    *
-   * @param record record
+   * @param rec record
    * @return record with id
    */
-  public static Record ensureRecordHasId(Record record) {
-    if (Objects.isNull(record.getId())) {
-      record.setId(UUID.randomUUID().toString());
+  public static Record ensureRecordHasId(Record rec) {
+    if (Objects.isNull(rec.getId())) {
+      rec.setId(UUID.randomUUID().toString());
     }
-    return record;
+    return rec;
   }
 
   /**
    * Make sure record has matched id.
    *
-   * @param record record
+   * @param rec record
    * @return record with matched id
    */
-  public static Record ensureRecordHasMatchedId(Record record) {
-    if (Objects.isNull(record.getMatchedId())) {
-      record.setMatchedId(UUID.randomUUID().toString());
+  public static Record ensureRecordHasMatchedId(Record rec) {
+    if (Objects.isNull(rec.getMatchedId())) {
+      rec.setMatchedId(UUID.randomUUID().toString());
     }
-    return record;
+    return rec;
   }
 
   /**
    * Make sure record has additional info suppress discovery.
    *
-   * @param record record
+   * @param rec record
    * @return record with additional info suppress discovery
    */
-  public static Record ensureRecordHasSuppressDiscovery(Record record) {
-    if (Objects.isNull(record.getAdditionalInfo()) || Objects.isNull(record.getAdditionalInfo().getSuppressDiscovery())) {
-      record.setAdditionalInfo(new AdditionalInfo().withSuppressDiscovery(false));
+  public static Record ensureRecordHasSuppressDiscovery(Record rec) {
+    if (Objects.isNull(rec.getAdditionalInfo())
+        || Objects.isNull(rec.getAdditionalInfo().getSuppressDiscovery())) {
+      rec.setAdditionalInfo(new AdditionalInfo().withSuppressDiscovery(false));
     }
-    return record;
+    return rec;
   }
 
   /**
    * Make sure all associated records have record id for foreign key.
    *
-   * @param record record
+   * @param rec record
    * @return record with all foreign keys set
    */
-  public static Record ensureRecordForeignKeys(Record record) {
-    if (Objects.nonNull(record.getRawRecord())) {
-      record.getRawRecord().setId(record.getId());
+  public static Record ensureRecordForeignKeys(Record rec) {
+    if (Objects.nonNull(rec.getRawRecord())) {
+      rec.getRawRecord().setId(rec.getId());
     }
-    if (Objects.nonNull(record.getParsedRecord())) {
-      record.getParsedRecord().setId(record.getId());
+    if (Objects.nonNull(rec.getParsedRecord())) {
+      rec.getParsedRecord().setId(rec.getId());
     }
-    if (Objects.nonNull(record.getErrorRecord())) {
-      record.getErrorRecord().setId(record.getId());
+    if (Objects.nonNull(rec.getErrorRecord())) {
+      rec.getErrorRecord().setId(rec.getId());
     }
-    return record;
+    return rec;
   }
 
   /**
-   * Convert database query result {@link Row} to {@link SourceRecord}
+   * Convert database query result {@link Row} to {@link SourceRecord}.
    *
    * @param row query result row
    * @return SourceRecord
    */
   public static SourceRecord toSourceRecord(Row row) {
-    SourceRecord sourceRecord = new SourceRecord();
+    SourceRecord rec = new SourceRecord();
     if (Objects.nonNull(row.getUUID(ID))) {
-      sourceRecord.withRecordId(row.getUUID(ID).toString());
+      rec.withRecordId(row.getUUID(ID).toString());
     }
     if (Objects.nonNull(row.getUUID(SNAPSHOT_ID))) {
-      sourceRecord.withSnapshotId(row.getUUID(SNAPSHOT_ID).toString());
+      rec.withSnapshotId(row.getUUID(SNAPSHOT_ID).toString());
     }
     if (Objects.nonNull(row.getValue(RECORD_TYPE))) {
-      sourceRecord.withRecordType(row.get(SourceRecord.RecordType.class, RECORD_TYPE));
+      rec.withRecordType(row.get(SourceRecord.RecordType.class, RECORD_TYPE));
     }
 
     String leaderStatus = row.getString(LEADER_RECORD_STATUS);
@@ -263,42 +261,42 @@ public final class RecordDaoUtil {
       .findFirst()
       .orElse(null);
 
-    sourceRecord.withOrder(row.getInteger(ORDER))
+    rec.withOrder(row.getInteger(ORDER))
       .withDeleted((State.DELETED.equals(recordState)) || DELETED_LEADER_RECORD_STATUS.contains(leaderStatus));
 
-    return sourceRecord
+    return rec
       .withAdditionalInfo(toAdditionalInfo(row))
       .withExternalIdsHolder(toExternalIdsHolder(row))
       .withMetadata(toMetadata(row));
   }
 
   /**
-   * Convert {@link Record} to {@link SourceRecord}
+   * Convert {@link Record} to {@link SourceRecord}.
    *
-   * @param record Record
+   * @param rec Record
    * @return SourceRecord
    */
-  public static SourceRecord toSourceRecord(Record record) {
+  public static SourceRecord toSourceRecord(Record rec) {
     SourceRecord sourceRecord = new SourceRecord()
-      .withRecordId(record.getMatchedId())
-      .withSnapshotId(record.getSnapshotId())
-      .withGeneration(record.getGeneration());
-    if (Objects.nonNull(record.getRecordType())) {
-      sourceRecord.withRecordType(SourceRecord.RecordType.valueOf(record.getRecordType().toString()));
+      .withRecordId(rec.getMatchedId())
+      .withSnapshotId(rec.getSnapshotId())
+      .withGeneration(rec.getGeneration());
+    if (Objects.nonNull(rec.getRecordType())) {
+      sourceRecord.withRecordType(SourceRecord.RecordType.valueOf(rec.getRecordType().toString()));
     }
-    if (Objects.nonNull(record.getState())) {
-      sourceRecord.withDeleted(record.getState().equals(State.DELETED));
+    if (Objects.nonNull(rec.getState())) {
+      sourceRecord.withDeleted(rec.getState().equals(State.DELETED));
     }
     return sourceRecord
-      .withOrder(record.getOrder())
-      .withParsedRecord(record.getParsedRecord())
-      .withAdditionalInfo(record.getAdditionalInfo())
-      .withExternalIdsHolder(record.getExternalIdsHolder())
-      .withMetadata(record.getMetadata());
+      .withOrder(rec.getOrder())
+      .withParsedRecord(rec.getParsedRecord())
+      .withAdditionalInfo(rec.getAdditionalInfo())
+      .withExternalIdsHolder(rec.getExternalIdsHolder())
+      .withMetadata(rec.getMetadata());
   }
 
   /**
-   * Convert database query result {@link Row} to {@link Record}
+   * Convert database query result {@link Row} to {@link Record}.
    *
    * @param row query result row
    * @return Record
@@ -326,7 +324,7 @@ public final class RecordDaoUtil {
       .withGeneration(row.getInteger(GENERATION))
       .withLeaderRecordStatus(row.getString(LEADER_RECORD_STATUS))
       .withDeleted(recordDto.getState().equals(State.DELETED)
-        || DELETED_LEADER_RECORD_STATUS.contains(recordDto.getLeaderRecordStatus()));
+                   || DELETED_LEADER_RECORD_STATUS.contains(recordDto.getLeaderRecordStatus()));
 
     return recordDto
       .withAdditionalInfo(toAdditionalInfo(row))
@@ -387,84 +385,42 @@ public final class RecordDaoUtil {
    * Statement that inserts the record, with the given generation. Every column is written, also when null,
    * so the SQL is the same for every record and a list of them can be sent as one batch.
    *
-   * @param record     record
+   * @param rec        record
    * @param generation generation to write, in place of the generation of the record
    * @return insert statement
    */
-  public static Sql toInsert(Record record, Integer generation) {
-    return toColumnValues(record, true, generation).toInsert(TABLE);
+  public static Sql toInsert(Record rec, Integer generation) {
+    return toColumnValues(rec, true, generation).toInsert(TABLE);
   }
 
   /**
-   * The column values of a record.
-   *
-   * @param allColumns true: every column, null when the record has no value for it;
-   *                   false: only the columns the record sets, so that the others are not overwritten:
-   *                   the order, generation and leader record status always, the others only when the record
-   *                   has a value for them
-   */
-  private static ColumnValues toColumnValues(Record record, boolean allColumns, Integer generation) {
-    var recordType = record.getRecordType();
-    var additionalInfo = record.getAdditionalInfo();
-    var metadata = Objects.requireNonNullElseGet(record.getMetadata(), Metadata::new);
-    var externalId = getExternalId(record.getExternalIdsHolder(), recordType);
-    var externalHrid = getExternalHrid(record.getExternalIdsHolder(), recordType);
-    return ColumnValues.withNulls()
-      .setIf(allColumns || StringUtils.isNotEmpty(record.getId()), ID, uuidOrNull(record.getId()))
-      .setIf(allColumns || StringUtils.isNotEmpty(record.getSnapshotId()), SNAPSHOT_ID,
-        uuidOrNull(record.getSnapshotId()))
-      .setIf(allColumns || StringUtils.isNotEmpty(record.getMatchedId()), MATCHED_ID,
-        uuidOrNull(record.getMatchedId()))
-      .set(GENERATION, generation)
-      .setIf(allColumns || Objects.nonNull(recordType), RECORD_TYPE,
-        Objects.nonNull(recordType) ? recordType.value() : null, RECORD_TYPE_TYPE)
-      .setIf(allColumns || StringUtils.isNotEmpty(externalId), EXTERNAL_ID, uuidOrNull(externalId))
-      .setIf(allColumns || Objects.nonNull(record.getState()), STATE,
-        Objects.nonNull(record.getState()) ? record.getState().value() : null, STATE_TYPE)
-      .set(LEADER_RECORD_STATUS, record.getLeaderRecordStatus())
-      .set(ORDER, record.getOrder())
-      .setIf(allColumns || Objects.nonNull(additionalInfo), SUPPRESS_DISCOVERY,
-        Objects.nonNull(additionalInfo) ? additionalInfo.getSuppressDiscovery() : null)
-      .setIf(allColumns || StringUtils.isNotEmpty(metadata.getCreatedByUserId()), CREATED_BY_USER_ID,
-        uuidOrNull(metadata.getCreatedByUserId()))
-      .setIf(allColumns || Objects.nonNull(metadata.getCreatedDate()), CREATED_DATE,
-        toOffsetDateTime(metadata.getCreatedDate()))
-      .setIf(allColumns || StringUtils.isNotEmpty(metadata.getUpdatedByUserId()), UPDATED_BY_USER_ID,
-        uuidOrNull(metadata.getUpdatedByUserId()))
-      .setIf(allColumns || Objects.nonNull(metadata.getUpdatedDate()), UPDATED_DATE,
-        toOffsetDateTime(metadata.getUpdatedDate()))
-      .setIf(allColumns || StringUtils.isNotEmpty(externalHrid), EXTERNAL_HRID,
-        StringUtils.isNotEmpty(externalHrid) ? externalHrid : null);
-  }
-
-  /**
-   * Get {@link SqlCondition} to filter by record id
+   * Get {@link SqlCondition} to filter by record id.
    *
    * @param recordId record id to equal
    * @return condition
    */
   public static SqlCondition filterRecordByRecordId(String recordId) {
     if (StringUtils.isNotEmpty(recordId)) {
-      return SqlCondition.of(qualified(MATCHED_ID) + " = ?", toUUID(recordId));
+      return SqlCondition.of(qualified(MATCHED_ID) + " = ?", toUuid(recordId));
     }
     return SqlCondition.none();
   }
 
   /**
-   * Get {@link SqlCondition} to filter by instance id
+   * Get {@link SqlCondition} to filter by instance id.
    *
    * @param externalId instance id to equal
    * @return condition
    */
   public static SqlCondition filterRecordByExternalId(String externalId) {
     if (StringUtils.isNotEmpty(externalId)) {
-      return SqlCondition.of(qualified(EXTERNAL_ID) + " = ?", toUUID(externalId));
+      return SqlCondition.of(qualified(EXTERNAL_ID) + " = ?", toUuid(externalId));
     }
     return SqlCondition.none();
   }
 
   /**
-   * Get {@link SqlCondition} to filter by external entity hrid
+   * Get {@link SqlCondition} to filter by external entity hrid.
    *
    * @param externalHrid external entity hrid to equal
    * @return condition
@@ -477,7 +433,7 @@ public final class RecordDaoUtil {
   }
 
   /**
-   * Get {@link SqlCondition} to filter by external entity hrid using specified values
+   * Get {@link SqlCondition} to filter by external entity hrid using specified values.
    *
    * @param externalHridValues external entity hrid values to equal
    * @return condition
@@ -487,10 +443,10 @@ public final class RecordDaoUtil {
   }
 
   /**
-   * Get {@link SqlCondition} to filter by external entity hrid using specified values and match by qualifier value
+   * Get {@link SqlCondition} to filter by external entity hrid using specified values and match by qualifier value.
    *
    * @param externalHridValues external entity hrid values to equal
-   * @param qualifier qualifier type and value
+   * @param qualifier          qualifier type and value
    * @return condition
    */
   public static SqlCondition filterRecordByExternalHridValuesWithQualifier(List<String> externalHridValues,
@@ -500,20 +456,20 @@ public final class RecordDaoUtil {
   }
 
   /**
-   * Get {@link SqlCondition} to filter by snapshotId id
+   * Get {@link SqlCondition} to filter by snapshotId id.
    *
    * @param snapshotId snapshot id to equal
    * @return condition
    */
   public static SqlCondition filterRecordBySnapshotId(String snapshotId) {
     if (StringUtils.isNotEmpty(snapshotId)) {
-      return SqlCondition.of(qualified(SNAPSHOT_ID) + " = ?", toUUID(snapshotId));
+      return SqlCondition.of(qualified(SNAPSHOT_ID) + " = ?", toUuid(snapshotId));
     }
     return SqlCondition.none();
   }
 
   /**
-   * Get {@link SqlCondition} to filter by type
+   * Get {@link SqlCondition} to filter by type.
    *
    * @param type type to equal
    * @return condition
@@ -526,7 +482,7 @@ public final class RecordDaoUtil {
   }
 
   /**
-   * Get {@link SqlCondition} to filter by type
+   * Get {@link SqlCondition} to filter by type.
    *
    * @param recordType type to equal
    * @return condition
@@ -536,7 +492,7 @@ public final class RecordDaoUtil {
   }
 
   /**
-   * Get {@link SqlCondition} to filter by state
+   * Get {@link SqlCondition} to filter by state.
    *
    * @param state state to equal
    * @return condition
@@ -546,7 +502,7 @@ public final class RecordDaoUtil {
   }
 
   /**
-   * Get {@link SqlCondition} to filter by state
+   * Get {@link SqlCondition} to filter by state.
    *
    * @param state state to equal
    * @return condition
@@ -559,20 +515,20 @@ public final class RecordDaoUtil {
   }
 
   /**
-   * Get {@link SqlCondition} to filter by multiple entity ids values
+   * Get {@link SqlCondition} to filter by multiple entity ids values.
    *
    * @param multipleRecordIds entity ids values to equal
    * @return condition
    */
   public static SqlCondition filterRecordByMultipleIds(List<String> multipleRecordIds) {
     if (ObjectUtils.isNotEmpty(multipleRecordIds)) {
-      return SqlCondition.of(qualified(ID) + " = ANY(?)", (Object) toUUIDs(multipleRecordIds));
+      return SqlCondition.of(qualified(ID) + " = ANY(?)", (Object) toUuids(multipleRecordIds));
     }
     return SqlCondition.none();
   }
 
   /**
-   * Get {@link SqlCondition} to filter by suppressFromDiscovery
+   * Get {@link SqlCondition} to filter by suppressFromDiscovery.
    *
    * @param suppressFromDiscovery suppressFromDiscovery to equal
    * @return condition
@@ -585,7 +541,7 @@ public final class RecordDaoUtil {
   }
 
   /**
-   * Get {@link SqlCondition} to filter by leader record status
+   * Get {@link SqlCondition} to filter by leader record status.
    *
    * @param leaderRecordStatus leader record status to equal
    * @return condition
@@ -598,7 +554,7 @@ public final class RecordDaoUtil {
   }
 
   /**
-   * Get {@link SqlCondition} to filter by leader record status list
+   * Get {@link SqlCondition} to filter by leader record status list.
    *
    * @param statuses leader record statuses to equal
    * @return condition
@@ -611,7 +567,7 @@ public final class RecordDaoUtil {
   }
 
   /**
-   * Get {@link SqlCondition} to filter by range of updated date
+   * Get {@link SqlCondition} to filter by range of updated date.
    *
    * @param updatedAfter  updated after to be greater than or equal
    * @param updatedBefore updated before to be less than or equal
@@ -629,7 +585,7 @@ public final class RecordDaoUtil {
   }
 
   /**
-   * Get {@link SqlCondition} to filter by state ACTUAL or DELETED or ACTUAL and leader record status d, s, or x
+   * Get {@link SqlCondition} to filter by state ACTUAL or DELETED or ACTUAL and leader record status d, s, or x.
    *
    * @param deleted deleted flag
    * @return condition
@@ -647,20 +603,62 @@ public final class RecordDaoUtil {
   }
 
   /**
-   * Get {@link SqlCondition} to filter by not snapshot id
+   * Get {@link SqlCondition} to filter by not snapshot id.
    *
    * @param snapshotId snapshot id to not equal
    * @return condition
    */
   public static SqlCondition filterRecordByNotSnapshotId(String snapshotId) {
     if (StringUtils.isNotEmpty(snapshotId)) {
-      return SqlCondition.of(qualified(SNAPSHOT_ID) + " <> ?", toUUID(snapshotId));
+      return SqlCondition.of(qualified(SNAPSHOT_ID) + " <> ?", toUuid(snapshotId));
     }
     return SqlCondition.none();
   }
 
   public static SqlCondition filterRecordByExternalIdNonNull() {
     return SqlCondition.of(qualified(EXTERNAL_ID) + " IS NOT NULL");
+  }
+
+  /**
+   * The column values of a record.
+   *
+   * @param allColumns true: every column, null when the record has no value for it;
+   *                   false: only the columns the record sets, so that the others are not overwritten:
+   *                   the order, generation and leader record status always, the others only when the record
+   *                   has a value for them
+   */
+  private static ColumnValues toColumnValues(Record rec, boolean allColumns, Integer generation) {
+    var recordType = rec.getRecordType();
+    var additionalInfo = rec.getAdditionalInfo();
+    var metadata = Objects.requireNonNullElseGet(rec.getMetadata(), Metadata::new);
+    var externalId = getExternalId(rec.getExternalIdsHolder(), recordType);
+    var externalHrid = getExternalHrid(rec.getExternalIdsHolder(), recordType);
+    return ColumnValues.withNulls()
+      .setIf(allColumns || StringUtils.isNotEmpty(rec.getId()), ID, uuidOrNull(rec.getId()))
+      .setIf(allColumns || StringUtils.isNotEmpty(rec.getSnapshotId()), SNAPSHOT_ID,
+        uuidOrNull(rec.getSnapshotId()))
+      .setIf(allColumns || StringUtils.isNotEmpty(rec.getMatchedId()), MATCHED_ID,
+        uuidOrNull(rec.getMatchedId()))
+      .set(GENERATION, generation)
+      .setIf(allColumns || Objects.nonNull(recordType), RECORD_TYPE,
+        Objects.nonNull(recordType) ? recordType.value() : null, RECORD_TYPE_TYPE)
+      .setIf(allColumns || StringUtils.isNotEmpty(externalId), EXTERNAL_ID, uuidOrNull(externalId))
+      .setIf(allColumns || Objects.nonNull(rec.getState()), STATE,
+        Objects.nonNull(rec.getState()) ? rec.getState().value() : null, STATE_TYPE)
+      .set(LEADER_RECORD_STATUS, rec.getLeaderRecordStatus())
+      .set(ORDER, rec.getOrder())
+      .setIf(allColumns || Objects.nonNull(additionalInfo), SUPPRESS_DISCOVERY,
+        Objects.nonNull(additionalInfo) ? additionalInfo.getSuppressDiscovery() : null)
+      .setIf(allColumns || StringUtils.isNotEmpty(metadata.getCreatedByUserId()), CREATED_BY_USER_ID,
+        uuidOrNull(metadata.getCreatedByUserId()))
+      .setIf(allColumns || Objects.nonNull(metadata.getCreatedDate()), CREATED_DATE,
+        toOffsetDateTime(metadata.getCreatedDate()))
+      .setIf(allColumns || StringUtils.isNotEmpty(metadata.getUpdatedByUserId()), UPDATED_BY_USER_ID,
+        uuidOrNull(metadata.getUpdatedByUserId()))
+      .setIf(allColumns || Objects.nonNull(metadata.getUpdatedDate()), UPDATED_DATE,
+        toOffsetDateTime(metadata.getUpdatedDate()))
+      .setIf(allColumns || StringUtils.isNotEmpty(externalHrid), EXTERNAL_HRID,
+        StringUtils.isNotEmpty(externalHrid) ? externalHrid : null);
   }
 
   private static Record toSingleRecord(RowSet<Row> rows) {
@@ -671,7 +669,7 @@ public final class RecordDaoUtil {
     return rows.rowCount() == 1 ? Optional.of(toRecord(rows.iterator().next())) : Optional.empty();
   }
 
-  private static UUID toUUID(String uuid) {
+  private static UUID toUuid(String uuid) {
     try {
       return UUID.fromString(uuid);
     } catch (Exception e) {
@@ -679,10 +677,9 @@ public final class RecordDaoUtil {
     }
   }
 
-  private static UUID[] toUUIDs(List<String> uuids) {
-    return uuids.stream().map(RecordDaoUtil::toUUID).toArray(UUID[]::new);
+  private static UUID[] toUuids(List<String> uuids) {
+    return uuids.stream().map(RecordDaoUtil::toUuid).toArray(UUID[]::new);
   }
-
 
   private static Record.RecordType toRecordType(String type) {
     try {
@@ -752,6 +749,8 @@ public final class RecordDaoUtil {
   }
 
   /**
+   * Returns condition on the qualified id column.
+   *
    * @param idType          id type; the instance, holdings and authority id types select the external id column
    * @param columnCondition condition on the qualified id column
    */
@@ -761,6 +760,8 @@ public final class RecordDaoUtil {
   }
 
   /**
+   * Returns the LIKE condition of the qualifier, none when there is no qualifier.
+   *
    * @param columnText text of the column, cast to text when it is not
    * @return the LIKE condition of the qualifier, none when there is no qualifier
    */
@@ -792,5 +793,4 @@ public final class RecordDaoUtil {
       default -> idType;
     };
   }
-
 }

@@ -35,7 +35,8 @@ class RecordSortTest {
   @Test
   void shouldRejectOrderBy_whenItNamesUnknownProperty() {
     // act + assert
-    assertThatThrownBy(() -> RecordSort.parse(List.of("id; drop table records_lb,ASC"), false))
+    var invalidOrderBy = List.of("id; drop table records_lb,ASC");
+    assertThatThrownBy(() -> RecordSort.parse(invalidOrderBy, false))
       .isInstanceOf(BadRequestException.class)
       .hasMessage("Invalid order by id; drop table records_lb,ASC");
   }
@@ -44,7 +45,8 @@ class RecordSortTest {
   @Test
   void shouldRejectOrderBy_whenDirectionIsUnknown() {
     // act + assert
-    assertThatThrownBy(() -> RecordSort.parse(List.of("order,SIDEWAYS"), false))
+    var invalidOrderBy = List.of("order,SIDEWAYS");
+    assertThatThrownBy(() -> RecordSort.parse(invalidOrderBy, false))
       .isInstanceOf(BadRequestException.class);
   }
 }

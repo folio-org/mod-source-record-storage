@@ -1,18 +1,18 @@
 package org.folio.services.util.parser.lexeme.operand;
 
-import org.folio.services.util.parser.lexeme.Lexicon;
-
-import java.text.ParseException;
-import java.text.SimpleDateFormat;
-import java.util.ArrayList;
-import java.util.List;
-
 import static java.lang.String.format;
 import static org.folio.services.util.parser.lexeme.Lexicon.BINARY_OPERATOR_EQUALS;
 import static org.folio.services.util.parser.lexeme.Lexicon.BINARY_OPERATOR_FROM;
 import static org.folio.services.util.parser.lexeme.Lexicon.BINARY_OPERATOR_IN;
 import static org.folio.services.util.parser.lexeme.Lexicon.BINARY_OPERATOR_NOT_EQUALS;
 import static org.folio.services.util.parser.lexeme.Lexicon.BINARY_OPERATOR_TO;
+
+import java.text.ParseException;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Pattern;
+import org.folio.services.util.parser.lexeme.Lexicon;
 
 /**
  * Given  "005": "20141107001016.0". Available search cases:
@@ -23,11 +23,13 @@ import static org.folio.services.util.parser.lexeme.Lexicon.BINARY_OPERATOR_TO;
  * 005.date in '20141106-20141108'  - the given date is in the date range including boundaries
  */
 public class DateRangeBinaryOperand extends BinaryOperandLexeme {
+
   private static final String DATE_PATTERN = "yyyymmdd";
   /**
    * The dates are bound as text: cast to date, they are parsed as the date literals they were inlined as before.
    */
   private static final String DATE_PARAM = "?::text::date";
+  private static final Pattern DATE_REGEX = Pattern.compile("^\\d{3}\\.date$");
   private final boolean rangeSearch;
   private final String firstDate;
   private String secondDate;
@@ -49,7 +51,7 @@ public class DateRangeBinaryOperand extends BinaryOperandLexeme {
   }
 
   public static boolean matches(String key) {
-    return key.matches("^[0-9]{3}\\.date$");
+    return DATE_REGEX.matcher(key).matches();
   }
 
   @Override
@@ -71,7 +73,8 @@ public class DateRangeBinaryOperand extends BinaryOperandLexeme {
     } else if (BINARY_OPERATOR_IN.equals(getOperator()) && this.rangeSearch) {
       return builder.append(" between " + DATE_PARAM + " and " + DATE_PARAM + ")").toString();
     }
-    throw new IllegalArgumentException(format("The given expression [%s %s '%s'] is not supported", key, operator.getSearchValue(), value));
+    throw new IllegalArgumentException(format("The given expression [%s %s '%s'] is not supported", key,
+      operator.getSearchValue(), value));
   }
 
   @Override
@@ -89,7 +92,7 @@ public class DateRangeBinaryOperand extends BinaryOperandLexeme {
       new SimpleDateFormat(DateRangeBinaryOperand.DATE_PATTERN).parse(date);
     } catch (ParseException e) {
       throw new IllegalArgumentException(format(
-        "The given date [%s] is in a wrong format. Expected date pattern: [%s]", date, DateRangeBinaryOperand.DATE_PATTERN)
+        "The given date [%s] is in a wrong format. Expected date pattern: [%s]", date, DATE_PATTERN)
       );
     }
   }

@@ -46,13 +46,13 @@ class RecordTypeTest {
   void shouldNotFormatMarcRecord_whenValidated() throws Exception {
     // arrange
     String content = TestUtil.readFileFromPath(PARSED_MARC_RECORD_CONTENT_SAMPLE_PATH);
-    Record record = marcRecord();
+    Record marcRecord = marcRecord();
 
     // act
-    RecordType.MARC_BIB.validateRecord(record, content);
+    RecordType.MARC_BIB.validateRecord(marcRecord, content);
 
     // assert
-    assertThat(record.getParsedRecord().getFormattedContent()).isNull();
+    assertThat(marcRecord.getParsedRecord().getFormattedContent()).isNull();
   }
 
   private static Record marcRecord() {

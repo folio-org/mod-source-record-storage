@@ -50,7 +50,8 @@ class OrderByTest {
   @ValueSource(strings = {"unknown,ASC", "id; drop table snapshots_lb,ASC", "order,asc", "order,SIDEWAYS"})
   void shouldRejectOrderBy_whenNotAllowedColumnOrDirection(String order) {
     // act + assert
-    assertThatThrownBy(() -> OrderBy.parse(List.of(order), COLUMNS, false, "id"))
+    var orderBy = List.of(order);
+    assertThatThrownBy(() -> OrderBy.parse(orderBy, COLUMNS, false, "id"))
       .isInstanceOf(BadRequestException.class)
       .hasMessage("Invalid order by " + order);
   }

@@ -1,9 +1,9 @@
 package org.folio.rest.impl;
 
 import static java.lang.String.format;
-import static org.folio.dao.util.SnapshotDaoUtil.filterSnapshotByStatus;
-import static org.folio.dao.util.SnapshotDaoUtil.toSnapshotOrderFields;
 
+import org.folio.dao.SnapshotFilter;
+import org.folio.dao.SnapshotSort;
 import java.util.List;
 import java.util.Map;
 
@@ -18,8 +18,6 @@ import org.folio.rest.tools.utils.TenantTool;
 import org.folio.services.SnapshotRemovalService;
 import org.folio.services.SnapshotService;
 import org.folio.spring.SpringContextUtil;
-import org.jooq.Condition;
-import org.jooq.OrderField;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import io.vertx.core.AsyncResult;
@@ -70,9 +68,9 @@ public class SourceStorageSnapshotsImpl implements SourceStorageSnapshots {
       Map<String, String> okapiHeaders, Handler<AsyncResult<Response>> asyncResultHandler, Context vertxContext) {
     vertxContext.runOnContext(v -> {
       try {
-        Condition condition = filterSnapshotByStatus(status);
-        List<OrderField<?>> orderFields = toSnapshotOrderFields(orderBy, true);
-        snapshotService.getSnapshots(condition, orderFields, offset, limit, tenantId)
+        SnapshotFilter filter = SnapshotFilter.all().withStatus(status);
+        SnapshotSort sort = SnapshotSort.parse(orderBy, true);
+        snapshotService.getSnapshots(filter, sort, offset, limit, tenantId)
           .map(GetSourceStorageSnapshotsResponse::respond200WithApplicationJson)
           .map(Response.class::cast)
           .otherwise(ExceptionHelper::mapExceptionToResponse)

@@ -91,6 +91,17 @@ public class MarcUtil {
     return recordToTxtMarc(record);
   }
 
+  /**
+   * Checks that MARC json can be read as a MARC record, without converting it.
+   *
+   * @param marcJson MARC json
+   * @throws IOException  when the json cannot be read
+   * @throws MarcException when the json is not a MARC record
+   */
+  public static void validateMarcJson(String marcJson) throws IOException {
+    marcJsonToRecord(marcJson);
+  }
+
   private static Record rawMarcToRecord(String rawMarc) throws IOException {
     try (InputStream in = new ByteArrayInputStream(rawMarc.getBytes(DEFAULT_CHARSET))) {
       final MarcStreamReader reader = new MarcStreamReader(in, DEFAULT_CHARSET.name());

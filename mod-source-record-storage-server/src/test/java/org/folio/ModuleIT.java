@@ -6,6 +6,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.is;
+import static org.testcontainers.shaded.org.awaitility.Awaitility.await;
 
 import io.restassured.RestAssured;
 import io.restassured.builder.RequestSpecBuilder;
@@ -14,6 +15,7 @@ import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 
 import java.nio.file.Path;
+import java.time.Duration;
 
 import org.folio.postgres.testing.PostgresTesterContainer;
 import org.folio.rest.tools.utils.ModuleName;
@@ -143,8 +145,10 @@ class ModuleIT {
       .statusCode(greaterThanOrEqualTo(400));
 
     // The test requires setting the module logging level to DEBUG because since RMB v36.0.0
-    // the expected message is logged at DEBUG level
-    assertThat(mod.getLogs(), containsString("GET " + path));
+    // the expected message is logged at DEBUG level. RMB logs it after it sends the response,
+    // so the log may not have it yet when the response is received.
+    await().atMost(Duration.ofSeconds(10))
+      .untilAsserted(() -> assertThat(mod.getLogs(), containsString("GET " + path)));
   }
 
   @Test

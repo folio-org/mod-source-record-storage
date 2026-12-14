@@ -1,12 +1,11 @@
 package org.folio.rest.impl;
 
 import static java.lang.String.format;
-import static org.folio.dao.util.RecordDaoUtil.filterRecordBySnapshotId;
-import static org.folio.dao.util.RecordDaoUtil.filterRecordByState;
-import static org.folio.dao.util.RecordDaoUtil.toRecordOrderFields;
 import static org.folio.rest.util.QueryParamUtil.toExternalIdType;
 import static org.folio.rest.util.QueryParamUtil.toRecordType;
 
+import org.folio.dao.RecordFilter;
+import org.folio.dao.RecordSort;
 import java.util.List;
 import java.util.Map;
 
@@ -20,8 +19,6 @@ import org.folio.rest.jaxrs.resource.SourceStorageRecords;
 import org.folio.rest.tools.utils.TenantTool;
 import org.folio.services.RecordService;
 import org.folio.spring.SpringContextUtil;
-import org.jooq.Condition;
-import org.jooq.OrderField;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import io.vertx.core.AsyncResult;
@@ -70,10 +67,11 @@ public class SourceStorageRecordsImpl implements SourceStorageRecords {
       Context vertxContext) {
     vertxContext.runOnContext(v -> {
       try {
-        Condition condition = filterRecordBySnapshotId(snapshotId)
-          .and(filterRecordByState(state));
-        List<OrderField<?>> orderFields = toRecordOrderFields(orderBy, true);
-        recordService.getRecords(condition, toRecordType(recordType), orderFields, offset, limit, tenantId)
+        RecordFilter filter = RecordFilter.all()
+          .withSnapshotId(snapshotId)
+          .withState(state);
+        RecordSort sort = RecordSort.parse(orderBy, true);
+        recordService.getRecords(filter, toRecordType(recordType), sort, offset, limit, tenantId)
           .map(GetSourceStorageRecordsResponse::respond200WithApplicationJson).map(Response.class::cast)
           .otherwise(ExceptionHelper::mapExceptionToResponse).onComplete(asyncResultHandler);
       } catch (Exception e) {

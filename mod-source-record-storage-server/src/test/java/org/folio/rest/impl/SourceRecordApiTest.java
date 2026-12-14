@@ -250,7 +250,7 @@ public class SourceRecordApiTest extends AbstractRestVerticleTest {
   @BeforeAll
   static void setUpBeforeClass(VertxTestContext testContext) {
     TenantClient tenantClient =
-      new TenantClient(OKAPI_URL, CENTRAL_TENANT_ID, OKAPI_TOKEN, WebClient.create(vertx.getDelegate()));
+      new TenantClient(OKAPI_URL, CENTRAL_TENANT_ID, OKAPI_TOKEN, WebClient.create(vertx));
 
     try {
       tenantClient.postTenant(new TenantAttributes().withModuleTo(getFullModuleName()), ar -> {

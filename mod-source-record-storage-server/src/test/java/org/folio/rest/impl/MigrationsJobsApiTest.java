@@ -14,7 +14,7 @@ import java.util.UUID;
 import org.folio.HttpStatus;
 import org.folio.rest.jaxrs.model.AsyncMigrationJob;
 import org.folio.rest.jaxrs.model.AsyncMigrationJobInitRq;
-import org.folio.rest.jooq.Tables;
+import org.folio.dao.table.AsyncMigrationJobsTable;
 import org.folio.rest.persist.Criteria.Criterion;
 import org.folio.rest.persist.PostgresClient;
 import org.junit.jupiter.api.BeforeEach;
@@ -125,8 +125,8 @@ public class MigrationsJobsApiTest extends AbstractRestVerticleTest {
   }
 
   private void clearTable(VertxTestContext testContext) {
-    PostgresClient pgClient = PostgresClient.getInstance(vertx.getDelegate(), TENANT_ID);
-    pgClient.delete(Tables.ASYNC_MIGRATION_JOBS.getName(), new Criterion(), ar -> {
+    PostgresClient pgClient = PostgresClient.getInstance(vertx, TENANT_ID);
+    pgClient.delete(AsyncMigrationJobsTable.TABLE, new Criterion(), ar -> {
       if (ar.failed()) {
         testContext.failNow(ar.cause());
       } else {

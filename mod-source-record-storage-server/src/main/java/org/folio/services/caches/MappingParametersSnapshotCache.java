@@ -50,33 +50,29 @@ public class MappingParametersSnapshotCache {
       return Future.failedFuture(new NullPointerException("jobExecutionId cannot be null"));
     }
 
-    if (LOGGER.isDebugEnabled()) {
-      LOGGER.debug("get:: Retrieving mapping parameters for jobExecutionId: '{}'", jobExecutionId);
-      LOGGER.debug("get:: Current cache keys: {}", cache.synchronous().asMap().keySet());
-      logCacheStats();
-    }
+    LOGGER.debug("get:: Retrieving mapping parameters for jobExecutionId: '{}'", jobExecutionId);
 
     return Future.fromCompletionStage(
       cache.get(jobExecutionId, (key, executor) -> loadMappingParametersSnapshot(key, params))
     );
   }
 
+  /**
+   * Logs the statistics of the cache in one line. They change little between lookups, so they are logged when the
+   * cache loads an entry, not on every lookup.
+   */
   private void logCacheStats() {
     if (LOGGER.isDebugEnabled()) {
       CacheStats stats = cache.synchronous().stats();
-      LOGGER.debug("Cache Statistics:");
-      LOGGER.debug("  Request Count: {}", stats.requestCount());
-      LOGGER.debug("  Hit Count: {}", stats.hitCount());
-      LOGGER.debug("  Hit Rate: {}%", String.format("%.2f", stats.hitRate() * 100));
-      LOGGER.debug("  Miss Count: {}", stats.missCount());
-      LOGGER.debug("  Miss Rate: {}%", String.format("%.2f", stats.missRate() * 100));
-      LOGGER.debug("  Load Count: {}", stats.loadCount());
-      LOGGER.debug("  Average Load Time: {}%", String.format("%.2f", stats.averageLoadPenalty() / 1_000_000.0));
-      LOGGER.debug("  Eviction Count: {}", stats.evictionCount());
+      LOGGER.debug("logCacheStats:: Cache statistics: requests: {}, hits: {} ({}%), misses: {}, loads: {}, "
+          + "average load time: {} ms, evictions: {}",
+        stats.requestCount(), stats.hitCount(), String.format("%.2f", stats.hitRate() * 100), stats.missCount(),
+        stats.loadCount(), String.format("%.2f", stats.averageLoadPenalty() / 1_000_000.0), stats.evictionCount());
     }
   }
 
   private CompletableFuture<Optional<MappingParameters>> loadMappingParametersSnapshot(String jobExecutionId, ConnectionParams params) {
+    logCacheStats();
     return loadWithRetry(jobExecutionId, params, 0, INITIAL_DELAY_MS);
   }
 

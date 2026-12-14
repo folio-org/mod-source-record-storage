@@ -1,12 +1,12 @@
 package org.folio.consumers;
 
-import static org.folio.dao.util.RecordDaoUtil.filterRecordByExternalId;
 import static org.folio.services.util.EventHandlingUtil.toOkapiHeaders;
 
+import org.folio.dao.RecordFilter;
+import org.folio.dao.RecordSort;
 import io.vertx.core.Future;
 import io.vertx.core.json.JsonObject;
 import io.vertx.kafka.client.consumer.KafkaConsumerRecord;
-import java.util.Collections;
 import java.util.Map;
 
 import org.apache.logging.log4j.LogManager;
@@ -60,8 +60,8 @@ public class AuthorityDomainKafkaHandler implements AsyncRecordHandler<String, S
   }
 
   private Future<String> performSoftDelete(String authorityId, String tenantId, Map<String, String> okapiHeaders) {
-    var condition = filterRecordByExternalId(authorityId);
-    return recordService.getRecords(condition, RecordType.MARC_AUTHORITY, Collections.emptyList(), 0, 1, tenantId)
+    var filter = RecordFilter.all().withExternalId(authorityId);
+    return recordService.getRecords(filter, RecordType.MARC_AUTHORITY, RecordSort.unsorted(), 0, 1, tenantId)
       .compose(recordCollection -> {
         if (recordCollection.getRecords().isEmpty()) {
           log.debug("handle:: No records found [externalId: '{}', tenantId: '{}']", authorityId, tenantId);

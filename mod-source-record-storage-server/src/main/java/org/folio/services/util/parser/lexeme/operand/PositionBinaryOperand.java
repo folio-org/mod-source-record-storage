@@ -27,7 +27,7 @@ public class PositionBinaryOperand extends BinaryOperandLexeme {
   }
 
   public static boolean matches(String key) {
-    return key.matches("^[0-9]{3}.[0-9]{2,3}_[0-9]{2,3}$");
+    return key.matches("^[0-9]{3}\\.[0-9]{2,3}_[0-9]{2,3}$");
   }
 
   @Override

@@ -1,27 +1,25 @@
 package org.folio.dao.util;
 
-import static org.folio.rest.jooq.Tables.RAW_RECORDS_LB;
-
-import java.util.Objects;
-import java.util.Optional;
-import java.util.UUID;
-
-import io.vertx.sqlclient.RowSet;
-import org.apache.commons.lang3.StringUtils;
-import org.folio.dao.util.executor.QueryExecutor;
-import org.folio.rest.jaxrs.model.RawRecord;
-import org.folio.rest.jooq.tables.records.RawRecordsLbRecord;
+import static org.folio.dao.sql.SqlValues.uuidOrNull;
+import static org.folio.dao.table.RawRecordsTable.CONTENT;
+import static org.folio.dao.table.RawRecordsTable.ID;
+import static org.folio.dao.table.RawRecordsTable.TABLE;
 
 import io.vertx.core.Future;
 import io.vertx.sqlclient.Row;
-import org.jooq.Record;
+import io.vertx.sqlclient.RowSet;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import org.folio.dao.sql.ColumnValues;
+import org.folio.dao.sql.Sql;
+import org.folio.dao.util.executor.QueryExecutor;
+import org.folio.rest.jaxrs.model.RawRecord;
 
 /**
  * Utility class for managing {@link RawRecord}
  */
 public final class RawRecordDaoUtil {
-
-  private static final String ID = "id";
 
   public static final String RAW_RECORD_CONTENT = "raw_record_content";
 
@@ -35,8 +33,7 @@ public final class RawRecordDaoUtil {
    * @return future with optional RawRecord
    */
   public static Future<Optional<RawRecord>> findById(QueryExecutor queryExecutor, String id) {
-    return queryExecutor.execute(dsl -> dsl.selectFrom(RAW_RECORDS_LB)
-        .where(RAW_RECORDS_LB.ID.eq(UUID.fromString(id))))
+    return queryExecutor.execute(Sql.of("SELECT * FROM " + TABLE + " WHERE " + ID + " = ?", UUID.fromString(id)))
       .map(RawRecordDaoUtil::toSingleOptionalRawRecord);
   }
 
@@ -48,13 +45,22 @@ public final class RawRecordDaoUtil {
    * @return future with updated RawRecord
    */
   public static Future<RawRecord> save(QueryExecutor queryExecutor, RawRecord rawRecord) {
-    RawRecordsLbRecord dbRecord = toDatabaseRawRecord(rawRecord);
-    return queryExecutor.execute(dsl -> dsl.insertInto(RAW_RECORDS_LB)
-        .set(dbRecord)
-        .onDuplicateKeyUpdate()
-        .set(dbRecord)
-        .returning())
+    return queryExecutor.execute(toUpsert(rawRecord).append(" RETURNING *"))
       .map(RawRecordDaoUtil::toSingleRawRecord);
+  }
+
+  /**
+   * Statement that inserts the raw record, or updates its content when a raw record with its id exists.
+   * The SQL is the same for every raw record, so a list of them can be sent as one batch.
+   *
+   * @param rawRecord raw record
+   * @return upsert statement
+   */
+  public static Sql toUpsert(RawRecord rawRecord) {
+    return ColumnValues.withNulls()
+      .set(ID, uuidOrNull(rawRecord.getId()))
+      .set(CONTENT, rawRecord.getContent())
+      .toUpsert(TABLE, ID);
   }
 
   /**
@@ -65,8 +71,8 @@ public final class RawRecordDaoUtil {
    */
   public static RawRecord toRawRecord(Row row) {
     return new RawRecord()
-      .withId(row.getUUID(RAW_RECORDS_LB.ID.getName()).toString())
-      .withContent(row.getString(RAW_RECORDS_LB.CONTENT.getName()));
+      .withId(row.getUUID(ID).toString())
+      .withContent(row.getString(CONTENT));
   }
 
   /**
@@ -86,23 +92,7 @@ public final class RawRecordDaoUtil {
   }
 
   /**
-   * Convert database query result {@link Record} to {@link RawRecord}
-   *
-   * @param dbRecord query result record
-   * @return RawRecord
-   */
-  public static RawRecord toJoinedRawRecord(Record dbRecord) {
-    RawRecord rawRecord = new RawRecord();
-    UUID id = dbRecord.get(org.folio.rest.jooq.tables.RawRecordsLb.RAW_RECORDS_LB.ID);
-    if (Objects.nonNull(id)) {
-      rawRecord.withId(id.toString());
-    }
-    return rawRecord
-      .withContent(dbRecord.get(RAW_RECORD_CONTENT, String.class));
-  }
-
-  /**
-   * Convert database query result {@link RowSet} to {@link Optional} {@link RawRecord}
+   * Convert database query result {@link Row} to {@link Optional} {@link RawRecord}
    *
    * @param rowSet query row set
    * @return optional RawRecord
@@ -111,23 +101,7 @@ public final class RawRecordDaoUtil {
     return rowSet.size() == 0 ? Optional.empty() : Optional.of(toRawRecord(rowSet.iterator().next()));
   }
 
-  /**
-   * Convert {@link RawRecord} to database record {@link RawRecordsLbRecord}
-   *
-   * @param rawRecord raw record
-   * @return RawRecordsLbRecord
-   */
-  public static RawRecordsLbRecord toDatabaseRawRecord(RawRecord rawRecord) {
-    RawRecordsLbRecord dbRecord = new RawRecordsLbRecord();
-    if (StringUtils.isNotEmpty(rawRecord.getId())) {
-      dbRecord.setId(UUID.fromString(rawRecord.getId()));
-    }
-    dbRecord.setContent(rawRecord.getContent());
-    return dbRecord;
-  }
-
   private static RawRecord toSingleRawRecord(RowSet<Row> rows) {
     return toRawRecord(rows.iterator().next());
   }
-
 }

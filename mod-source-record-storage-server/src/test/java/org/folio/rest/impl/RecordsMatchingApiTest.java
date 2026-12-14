@@ -40,6 +40,7 @@ import org.folio.rest.jaxrs.model.Snapshot;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 public class RecordsMatchingApiTest extends AbstractRestVerticleTest {
@@ -531,6 +532,62 @@ public class RecordsMatchingApiTest extends AbstractRestVerticleTest {
       .body("identifiers.size()", is(1))
       .body("identifiers[0].recordId", is(existingRecord.getId()))
       .body("identifiers[0].externalId", is(existingRecord.getExternalIdsHolder().getInstanceId()));
+  }
+
+  @DisplayName("should match nothing when a match value tries to inject SQL")
+  @Test
+  void shouldMatchNothing_whenMatchValueTriesToInjectSql() {
+    // arrange
+    var filter = new Filter()
+      .withValues(List.of("x') OR ('1' = '1"))
+      .withField("035")
+      .withIndicator1("")
+      .withIndicator2("")
+      .withSubfield("a");
+
+    // act
+    var response = RestAssured.given()
+      .spec(spec)
+      .when()
+      .body(new RecordMatchingDto()
+        .withRecordType(RecordMatchingDto.RecordType.MARC_BIB)
+        .withFilters(List.of(filter)))
+      .post(RECORDS_MATCHING_PATH);
+
+    // assert
+    response.then()
+      .statusCode(HttpStatus.SC_OK)
+      .body("totalRecords", is(0))
+      .body("identifiers.size()", is(0));
+  }
+
+  @DisplayName("should match nothing when a qualifier value contains a quote")
+  @Test
+  void shouldMatchNothing_whenQualifierValueContainsQuote() {
+    // arrange
+    var filter = new Filter()
+      .withValues(List.of("12345", "oclc1234567"))
+      .withQualifier(BEGINS_WITH)
+      .withQualifierValue("o'clc")
+      .withField("035")
+      .withIndicator1("")
+      .withIndicator2("")
+      .withSubfield("a");
+
+    // act
+    var response = RestAssured.given()
+      .spec(spec)
+      .when()
+      .body(new RecordMatchingDto()
+        .withRecordType(RecordMatchingDto.RecordType.MARC_BIB)
+        .withFilters(List.of(filter)))
+      .post(RECORDS_MATCHING_PATH);
+
+    // assert
+    response.then()
+      .statusCode(HttpStatus.SC_OK)
+      .body("totalRecords", is(0))
+      .body("identifiers.size()", is(0));
   }
 
   void shouldMatchRecordByMultipleDataFieldsAndQualifier(MatchField.QualifierMatch qualifier) {

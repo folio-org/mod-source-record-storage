@@ -14,7 +14,7 @@ import io.vertx.junit5.VertxExtension;
 import io.vertx.junit5.VertxTestContext;
 import io.vertx.pgclient.PgConnectOptions;
 import io.vertx.pgclient.SslMode;
-import io.vertx.reactivex.sqlclient.Pool;
+import io.vertx.sqlclient.Pool;
 import io.vertx.sqlclient.PoolOptions;
 import io.vertx.sqlclient.Row;
 import io.vertx.sqlclient.RowSet;
@@ -34,7 +34,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.Function;
 import org.folio.postgres.testing.PostgresTesterContainer;
 import org.folio.rest.tools.utils.Envs;
-import org.jooq.impl.DSL;
+import org.folio.dao.sql.Sql;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -291,7 +291,7 @@ public class PostgresClientFactoryTest {
       throws IOException, InterruptedException {
     Function<PostgresClientFactory, Future<RowSet<Row>>> exec =
       postgresClientFactory -> postgresClientFactory.getQueryExecutor(TENANT_ID)
-        .transaction(qe -> qe.execute(dsl -> dsl.select(DSL.inline(1))));
+        .transaction(qe -> qe.execute(Sql.of("SELECT 1")));
     queryExecutorShouldRetryInternal(testContext, exec);
   }
 

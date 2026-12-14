@@ -2,10 +2,6 @@ package org.folio.verticle;
 
 import static org.folio.rest.jaxrs.model.Record.State.ACTUAL;
 import static org.folio.rest.jaxrs.model.Record.State.OLD;
-import static org.folio.rest.jooq.Tables.MARC_RECORDS_TRACKING;
-import static org.jooq.impl.DSL.field;
-import static org.jooq.impl.DSL.name;
-import static org.jooq.impl.DSL.table;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -29,8 +25,7 @@ import org.folio.services.TenantDataProvider;
 import org.folio.services.TenantDataProviderImpl;
 import org.folio.services.caches.ConsortiumConfigurationCache;
 import org.folio.services.domainevent.RecordDomainEventPublisher;
-import org.jooq.Field;
-import org.jooq.Table;
+import org.folio.dao.sql.Sql;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -79,7 +74,7 @@ public class MarcIndexersVersionDeletionVerticleTest extends AbstractLBServiceTe
 
     var okapiHeaders = Map.of(XOkapiHeaders.TENANT, TENANT_ID);
     postgresClientFactory.getQueryExecutor(TENANT_ID)
-      .execute(dsl -> dsl.deleteFrom(table(name(OLD_RECORDS_TRACKING_TABLE))))
+      .execute(Sql.of("DELETE FROM " + OLD_RECORDS_TRACKING_TABLE))
       .compose(v -> SnapshotDaoUtil.save(postgresClientFactory.getQueryExecutor(TENANT_ID), snapshot))
       .compose(savedSnapshot -> recordService.saveRecord(record, okapiHeaders))
       .onComplete(testContext.succeedingThenComplete());
@@ -120,28 +115,16 @@ public class MarcIndexersVersionDeletionVerticleTest extends AbstractLBServiceTe
   }
 
   private Future<Boolean> existOldMarcIndexersVersions() {
-    Table<org.jooq.Record> marcIndexers = table(name(MARC_INDEXERS_TABLE));
-    Field<UUID> indexersIdField = field(name(MARC_INDEXERS_TABLE, MARC_ID_FIELD), UUID.class);
-    Field<Integer> indexersVersionField = field(name(MARC_INDEXERS_TABLE, VERSION_FIELD), Integer.class);
-
-    return postgresClientFactory.getQueryExecutor(TENANT_ID).execute(dslContext -> dslContext
-        .select()
-        .from(marcIndexers)
-        .join(MARC_RECORDS_TRACKING).on(MARC_RECORDS_TRACKING.MARC_ID.eq(indexersIdField))
-        .and(indexersVersionField.lessThan(MARC_RECORDS_TRACKING.VERSION))
-        .limit(1))
+    String indexers = MARC_INDEXERS_TABLE;
+    return postgresClientFactory.getQueryExecutor(TENANT_ID).execute(Sql.of("SELECT * FROM " + indexers
+        + " JOIN marc_records_tracking ON marc_records_tracking.marc_id = " + indexers + "." + MARC_ID_FIELD
+        + " AND " + indexers + "." + VERSION_FIELD + " < marc_records_tracking.version LIMIT 1"))
       .map(rows -> rows.size() != 0);
   }
 
   private Future<Boolean> existMarcIndexersByRecordId(String recordId) {
-    Table<org.jooq.Record> marcIndexers = table(name(MARC_INDEXERS_TABLE));
-    Field<UUID> indexersIdField = field(name(MARC_INDEXERS_TABLE, MARC_ID_FIELD), UUID.class);
-
-    return postgresClientFactory.getQueryExecutor(TENANT_ID).execute(dslContext -> dslContext
-        .select()
-        .from(marcIndexers)
-        .where(indexersIdField.eq(UUID.fromString(recordId)))
-        .limit(1))
+    return postgresClientFactory.getQueryExecutor(TENANT_ID).execute(Sql.of("SELECT * FROM " + MARC_INDEXERS_TABLE
+        + " WHERE " + MARC_INDEXERS_TABLE + "." + MARC_ID_FIELD + " = ? LIMIT 1", UUID.fromString(recordId)))
       .map(rows -> rows.size() != 0);
   }
 

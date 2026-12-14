@@ -23,7 +23,7 @@ public class ValueBinaryOperand extends BinaryOperandLexeme {
   }
 
   public static boolean matches(String key) {
-    return key.matches("^[0-9]{3}.value$");
+    return key.matches("^[0-9]{3}\\.value$");
   }
 
   @Override

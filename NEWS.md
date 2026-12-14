@@ -1,14 +1,33 @@
-## xxxx-xx-xx 6.1.0
-* [MODSOURCE-1006](https://folio-org.atlassian.net/browse/MODSOURCE-1006) Migrate tests to JUnit 6
-* [MODSOURCE-1034](https://folio-org.atlassian.net/browse/MODSOURCE-1034) Downgrade Liquibase from 5 to 4
-* [MODSOURCE-1014](https://folio-org.atlassian.net/browse/MODSOURCE-1014) Fix 035 being split on update when same $a in incoming and existing
-* [MODSOURCE-1019](https://folio-org.atlassian.net/browse/MODSOURCE-1019) Fix MARC-MARC matching when comparison part is used without a qualifier
-* [MODSOURCE-1021](https://folio-org.atlassian.net/browse/MODSOURCE-1021) Reject duplicate records within one import job on record generation update regardless of timing
-* [MODSOURCE-1026](https://folio-org.atlassian.net/browse/MODSOURCE-1026) Report optimistic locking error instead of "Incoming file may contain duplicates" when record is modified concurrently during import
-* [MODSOURCE-1028](https://folio-org.atlassian.net/browse/MODSOURCE-1028) Do not cache missing job profile snapshot, retry on 404 and send DI_ERROR when the snapshot cannot be obtained
-* [MODSOURCE-1024](https://folio-org.atlassian.net/browse/MODSOURCE-1024) Close idle reactive database connections after DB_CONNECTIONRELEASEDELAY
-* [MODSOURCE-1025](https://folio-org.atlassian.net/browse/MODSOURCE-1025) MARC Authority record is not found by the sub-match profile when more than two records are found by first match profile
+## v6.1.0 YYYY-mm-DD
+
+### Breaking changes
+* Description ([ISSUE](https://folio-org.atlassian.net/browse/ISSUE))
+
+### New APIs versions
+* Provides `API_NAME vX.Y`
+* Requires `API_NAME vX.Y`
+
+### Features
+* Description ([ISSUE](https://folio-org.atlassian.net/browse/ISSUE))
+
+### Bug fixes
+* Fix 035 being split on update when same $a in incoming and existing ([MODSOURCE-1014](https://folio-org.atlassian.net/browse/MODSOURCE-1014))
+* Fix MARC-MARC matching when comparison part is used without a qualifier ([MODSOURCE-1019](https://folio-org.atlassian.net/browse/MODSOURCE-1019))
+* Reject duplicate records within one import job on record generation update regardless of timing ([MODSOURCE-1021](https://folio-org.atlassian.net/browse/MODSOURCE-1021))
+* Report optimistic locking error instead of "Incoming file may contain duplicates" when record is modified concurrently during import ([MODSOURCE-1026](https://folio-org.atlassian.net/browse/MODSOURCE-1026))
+* Do not cache missing job profile snapshot, retry on 404 and send DI_ERROR when the snapshot cannot be obtained ([MODSOURCE-1028](https://folio-org.atlassian.net/browse/MODSOURCE-1028))
+* Close idle reactive database connections after DB_CONNECTIONRELEASEDELAY ([MODSOURCE-1024](https://folio-org.atlassian.net/browse/MODSOURCE-1024))
+* MARC Authority record is not found by the sub-match profile when more than two records are found by first match profile ([MODSOURCE-1025](https://folio-org.atlassian.net/browse/MODSOURCE-1025))
   (the changes introduce processing of the current match profile alongside sub-match profiles by combining their criteria into single query for MARC-Authority and MARC-Holdings matching)
+
+### Tech Dept
+* Migrate tests to JUnit 6 ([MODSOURCE-1006](https://folio-org.atlassian.net/browse/MODSOURCE-1006))
+* Remove jOOQ and RxJava 2 ([MODSOURCE-1036](https://folio-org.atlassian.net/browse/MODSOURCE-1036))
+
+### Dependencies
+* Downgrade Liquibase from 5 to 4 ([MODSOURCE-1034](https://folio-org.atlassian.net/browse/MODSOURCE-1034))
+
+---
 
 ## 2026-04-15 6.0.0
 * [MODSOURCE-917](https://folio-org.atlassian.net/browse/MODSOURCE-917) "Numerics only" option of existing record section does not work during MARC-BIB to MARC-BIB matching

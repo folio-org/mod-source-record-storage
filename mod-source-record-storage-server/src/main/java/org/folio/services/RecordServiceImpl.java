@@ -17,36 +17,34 @@ import static org.folio.services.util.AdditionalFieldsUtil.addFieldToMarcRecord;
 import static org.folio.services.util.AdditionalFieldsUtil.getFieldFromMarcRecord;
 import static org.folio.services.util.AdditionalFieldsUtil.getValueFromControlledField;
 
-import io.reactivex.Flowable;
 import io.vertx.core.AsyncResult;
 import io.vertx.core.Future;
 import io.vertx.core.Promise;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
+import io.vertx.core.streams.WriteStream;
 import io.vertx.pgclient.PgException;
 import io.vertx.sqlclient.Row;
-
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.ws.rs.BadRequestException;
 import javax.ws.rs.NotFoundException;
-
 import net.sf.jsqlparser.JSQLParserException;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.folio.dao.RecordDao;
+import org.folio.dao.RecordFilter;
+import org.folio.dao.RecordSort;
 import org.folio.dao.util.CompositeMatchField;
 import org.folio.dao.util.IdType;
 import org.folio.dao.util.MatchField;
@@ -73,27 +71,30 @@ import org.folio.rest.jaxrs.model.RecordsIdentifiersCollection;
 import org.folio.rest.jaxrs.model.SourceRecord;
 import org.folio.rest.jaxrs.model.SourceRecordCollection;
 import org.folio.rest.jaxrs.model.StrippedParsedRecordCollection;
-import org.folio.rest.jooq.enums.RecordState;
 import org.folio.services.caches.ConsortiumConfigurationCache;
 import org.folio.services.entities.RecordsModifierOperator;
 import org.folio.services.exceptions.DuplicateRecordException;
 import org.folio.services.exceptions.RecordOptimisticLockingException;
-import org.folio.services.exceptions.RecordUpdateException;
 import org.folio.services.util.AdditionalFieldsUtil;
 import org.folio.services.util.TypeConnection;
 import org.folio.services.util.parser.ParseFieldsResult;
 import org.folio.services.util.parser.ParseLeaderResult;
 import org.folio.services.util.parser.SearchExpressionParser;
-import org.jooq.Condition;
-import org.jooq.OrderField;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 @Service
 public class RecordServiceImpl implements RecordService {
 
-  private static final Logger LOG = LogManager.getLogger();
+  public static final String UPDATE_RECORD_DUPLICATE_EXCEPTION =
+    "Incoming record could be a duplicate, incoming record generation should not be the same as matched "
+    + "record generation and the execution of job should be started after of creating the previous record generation";
+  public static final String EXTERNAL_IDS_MISSING_ERROR =
+    "MARC_BIB records must contain external instance and hr id's and 001 field into parsed record";
+  public static final char SUBFIELD_S = 's';
+  public static final char INDICATOR = 'f';
 
+  private static final Logger LOG = LogManager.getLogger();
   private static final String DUPLICATE_CONSTRAINT = "idx_records_matched_id_gen";
   private static final String DUPLICATE_RECORD_MSG = "Incoming file may contain duplicates";
   private static final String MATCHED_ID_NOT_EQUAL_TO_999_FIELD = "Matched id (%s) not equal to 999ff$s (%s) field";
@@ -101,11 +102,6 @@ public class RecordServiceImpl implements RecordService {
   private static final String NOT_FOUND_MESSAGE = "%s with id '%s' was not found";
   private static final Character DELETED_LEADER_RECORD_STATUS = 'd';
   private static final Character CORRECTED_LEADER_RECORD_STATUS = 'c';
-  public static final String UPDATE_RECORD_DUPLICATE_EXCEPTION = "Incoming record could be a duplicate, incoming record generation should not be the same as matched record generation and the execution of job should be started after of creating the previous record generation";
-  public static final String EXTERNAL_IDS_MISSING_ERROR = "MARC_BIB records must contain external instance and hr id's and 001 field into parsed record";
-  protected static final String UPDATE_RECORD_WITH_LINKED_DATA_ID_EXCEPTION = "Record with source=LINKED_DATA cannot be updated using QuickMARC. Please use Linked Data Editor.";
-  public static final char SUBFIELD_S = 's';
-  public static final char INDICATOR = 'f';
   private static final String TAG_001 = "001";
 
   private final RecordDao recordDao;
@@ -118,14 +114,15 @@ public class RecordServiceImpl implements RecordService {
   }
 
   @Override
-  public Future<RecordCollection> getRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields, int offset,
+  public Future<RecordCollection> getRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset,
                                              int limit, String tenantId) {
-    return recordDao.getRecords(condition, recordType, orderFields, offset, limit, tenantId);
+    return recordDao.getRecords(filter, recordType, sort, offset, limit, tenantId);
   }
 
   @Override
-  public Flowable<Record> streamRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields, int offset, int limit, String tenantId) {
-    return recordDao.streamRecords(condition, recordType, orderFields, offset, limit, tenantId);
+  public Future<Void> streamRecords(RecordFilter filter, RecordType recordType, RecordSort sort, int offset,
+                                    int limit, String tenantId, WriteStream<Record> destination) {
+    return recordDao.streamRecords(filter, recordType, sort, offset, limit, tenantId, destination);
   }
 
   @Override
@@ -140,7 +137,8 @@ public class RecordServiceImpl implements RecordService {
     ensureRecordHasId(rec);
     ensureRecordHasSuppressDiscovery(rec);
     if (!isRecordContainsRequiredField(rec)) {
-      LOG.error("saveRecord:: Record '{}' has invalid externalIdHolder or missing 001 field into parsed record", rec.getId());
+      LOG.error("saveRecord:: Record '{}' has invalid externalIdHolder or missing 001 field into parsed record",
+        rec.getId());
       return Future.failedFuture(new BadRequestException(EXTERNAL_IDS_MISSING_ERROR));
     }
     return recordDao.executeInTransaction(queryExecutor -> SnapshotDaoUtil.findById(queryExecutor, rec.getSnapshotId())
@@ -148,7 +146,8 @@ public class RecordServiceImpl implements RecordService {
           .orElseThrow(() -> new NotFoundException(format(SNAPSHOT_NOT_FOUND_TEMPLATE, rec.getSnapshotId()))))
         .compose(snapshot -> {
           if (Objects.isNull(snapshot.getProcessingStartedDate())) {
-            return Future.failedFuture(new BadRequestException(format(SNAPSHOT_NOT_STARTED_MESSAGE_TEMPLATE, snapshot.getStatus())));
+            return Future.failedFuture(
+              new BadRequestException(format(SNAPSHOT_NOT_STARTED_MESSAGE_TEMPLATE, snapshot.getStatus())));
           }
           return Future.succeededFuture();
         })
@@ -163,11 +162,15 @@ public class RecordServiceImpl implements RecordService {
           if (generation > 0) {
             return recordDao.getRecordByMatchedId(queryExecutor, rec.getMatchedId())
               .compose(optionalMatchedRecord -> optionalMatchedRecord
-                .map(matchedRecord -> recordDao.saveUpdatedRecord(queryExecutor, ensureRecordForeignKeys(rec.withGeneration(generation)),
+                .map(matchedRecord -> recordDao.saveUpdatedRecord(queryExecutor,
+                  ensureRecordForeignKeys(rec.withGeneration(generation)),
                   matchedRecord.withState(Record.State.OLD), okapiHeaders))
-                .orElseGet(() -> recordDao.saveRecord(queryExecutor, ensureRecordForeignKeys(rec.withGeneration(generation)), okapiHeaders)));
+                .orElseGet(
+                  () -> recordDao.saveRecord(queryExecutor, ensureRecordForeignKeys(rec.withGeneration(generation)),
+                    okapiHeaders)));
           } else {
-            return recordDao.saveRecord(queryExecutor, ensureRecordForeignKeys(rec.withGeneration(generation)), okapiHeaders);
+            return recordDao.saveRecord(queryExecutor, ensureRecordForeignKeys(rec.withGeneration(generation)),
+              okapiHeaders);
           }
         }), tenantId)
       .recover(throwable -> {
@@ -188,8 +191,8 @@ public class RecordServiceImpl implements RecordService {
       okapiHeaders.get(XOkapiHeaders.TENANT))));
     return Future.all(setMatchedIdsFutures)
       .compose(ar -> ar.succeeded()
-        ? recordDao.saveRecords(recordCollection, okapiHeaders)
-        : Future.failedFuture(ar.cause()))
+                     ? recordDao.saveRecords(recordCollection, okapiHeaders)
+                     : Future.failedFuture(ar.cause()))
       .recover(RecordServiceImpl::mapToDuplicateExceptionIfNeeded);
   }
 
@@ -205,46 +208,14 @@ public class RecordServiceImpl implements RecordService {
     }
 
     if (recordsModifier == null) {
-      LOG.warn("saveRecordsByExternalIds:: Skipping the records save, no operator is provided to modify the existing records");
+      LOG.warn(
+        "saveRecordsByExternalIds:: Skipping the records save, no operator is provided to modify the existing records");
       return Future.succeededFuture(new RecordsBatchResponse().withTotalRecords(0));
     }
 
     AtomicInteger retryCount = new AtomicInteger(0);
 
-    RecordsModifierOperator recordsMatchedIdsSetter = recordCollection -> {
-      try {
-        for (var sourceRecord : recordCollection.getRecords()) {
-          setMatchedIdForRecord(sourceRecord, okapiHeaders.get(XOkapiHeaders.TENANT))
-            .toCompletionStage().toCompletableFuture().get();
-        }
-        return recordCollection;
-      } catch (InterruptedException ex) {
-        LOG.warn("saveRecordsByExternalIds:: Setting record matched id is interrupted: {}", ex.getMessage());
-        Thread.currentThread().interrupt();
-        throw new RecordUpdateException(ex.getMessage());
-      } catch (ExecutionException ex) {
-        LOG.warn("saveRecordsByExternalIds:: Failed to set record matched id: {}", ex.getMessage());
-        throw new RecordUpdateException(ex.getMessage());
-      }
-    };
-
-    RecordsModifierOperator recordsModifierWithMatchedIdsSetter = recordsModifier.andThen(recordsMatchedIdsSetter);
-    return retrySave(externalIds, recordType, recordsModifierWithMatchedIdsSetter, okapiHeaders, retryCount, maxSaveRetryCount);
-  }
-
-  private Future<RecordsBatchResponse> retrySave(List<String> externalIds, RecordType recordType,
-                                                 RecordsModifierOperator recordsModifier,
-                                                 Map<String, String> okapiHeaders,
-                                                 AtomicInteger retryCount, int maxRetryCount) {
-    return recordDao.saveRecordsByExternalIds(externalIds, recordType, recordsModifier, okapiHeaders)
-      .recover(error -> {
-        if (error instanceof DuplicateEventException && retryCount.getAndIncrement() < maxRetryCount) {
-          LOG.error("saveRecordsByExternalIds:: Retry attempt {} for externalIds: {}", retryCount.get(), externalIds);
-          return retrySave(externalIds, recordType, recordsModifier, okapiHeaders, retryCount, maxRetryCount);
-        } else {
-          return Future.failedFuture(error);
-        }
-      });
+    return retrySave(externalIds, recordType, recordsModifier, okapiHeaders, retryCount, maxSaveRetryCount);
   }
 
   @Override
@@ -256,15 +227,18 @@ public class RecordServiceImpl implements RecordService {
   public Future<Record> updateRecordGeneration(String matchedId, Record rec, Map<String, String> okapiHeaders) {
     String marcField999s = getFieldFromMarcRecord(rec, TAG_999, INDICATOR, INDICATOR, SUBFIELD_S);
     if (!matchedId.equals(marcField999s)) {
-      return Future.failedFuture(new BadRequestException(format(MATCHED_ID_NOT_EQUAL_TO_999_FIELD, matchedId, marcField999s)));
+      return Future.failedFuture(
+        new BadRequestException(format(MATCHED_ID_NOT_EQUAL_TO_999_FIELD, matchedId, marcField999s)));
     }
 
     return recordDao.getRecordByMatchedId(matchedId, okapiHeaders.get(XOkapiHeaders.TENANT))
       .map(r -> r.orElseThrow(() -> new NotFoundException(format(RECORD_WITH_GIVEN_MATCHED_ID_NOT_FOUND, matchedId))))
       .compose(existingRecord -> {
         if (isDuplicateWithinSameJob(existingRecord, rec)) {
-          LOG.warn("updateRecordGeneration:: Record with matchedId: '{}' was already updated by job '{}' from another incoming record, "
-            + "incoming record id: '{}', existing record id: '{}'", matchedId, rec.getSnapshotId(), rec.getId(), existingRecord.getId());
+          LOG.warn("updateRecordGeneration:: Record with matchedId: '{}' was already updated by job '{}' "
+                   + "from another incoming record, incoming record id: '{}', existing record id: '{}'",
+            matchedId, rec.getSnapshotId(), rec.getId(),
+            existingRecord.getId());
           return Future.failedFuture(new BadRequestException(UPDATE_RECORD_DUPLICATE_EXCEPTION));
         }
         rec.setId(UUID.randomUUID().toString());
@@ -281,45 +255,10 @@ public class RecordServiceImpl implements RecordService {
       });
   }
 
-  /**
-   * Checks whether the incoming record is a duplicate of a record that the same job has already processed.
-   * The current generation of the record having been produced by the same job (snapshot) means the job has
-   * already updated this record.
-   *
-   * @param existingRecord current generation of the record to update
-   * @param incomingRecord incoming record carrying the next generation
-   * @return true if the incoming record should be rejected as a duplicate
-   */
-  private static boolean isDuplicateWithinSameJob(Record existingRecord, Record incomingRecord) {
-    return Objects.equals(existingRecord.getSnapshotId(), incomingRecord.getSnapshotId())
-      && !Objects.equals(existingRecord.getId(), incomingRecord.getId());
-  }
-
   @Override
-  public Future<SourceRecordCollection> getSourceRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields,
+  public Future<SourceRecordCollection> getSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort,
                                                          int offset, int limit, String tenantId) {
-    return recordDao.getSourceRecords(condition, recordType, orderFields, offset, limit, tenantId);
-  }
-
-  @Override
-  public Flowable<SourceRecord> streamSourceRecords(Condition condition, RecordType recordType, Collection<OrderField<?>> orderFields, int offset, int limit, String tenantId) {
-    return recordDao.streamSourceRecords(condition, recordType, orderFields, offset, limit, tenantId);
-  }
-
-  @Override
-  public Flowable<Row> streamMarcRecordIds(RecordSearchParameters searchParameters, String tenantId) {
-    if (searchParameters.getLeaderSearchExpression() == null && searchParameters.getFieldsSearchExpression() == null) {
-      throw new IllegalArgumentException("The 'leaderSearchExpression' and the 'fieldsSearchExpression' are missing");
-    }
-    ParseLeaderResult parseLeaderResult = SearchExpressionParser.parseLeaderSearchExpression(searchParameters.getLeaderSearchExpression());
-    ParseFieldsResult parseFieldsResult = SearchExpressionParser.parseFieldsSearchExpression(searchParameters.getFieldsSearchExpression());
-    return Flowable.defer(() -> {
-      try {
-        return recordDao.streamMarcRecordIds(parseLeaderResult, parseFieldsResult, searchParameters, tenantId);
-      } catch (JSQLParserException e) {
-        return Flowable.error(new RuntimeException("Error parsing expression", e));
-      }
-    });
+    return recordDao.getSourceRecords(filter, recordType, sort, offset, limit, tenantId);
   }
 
   @Override
@@ -334,6 +273,187 @@ public class RecordServiceImpl implements RecordService {
         }
         return Future.succeededFuture(sourceRecordCollection);
       });
+  }
+
+  @Override
+  public Future<Void> streamSourceRecords(RecordFilter filter, RecordType recordType, RecordSort sort,
+                                          int offset, int limit, String tenantId,
+                                          WriteStream<SourceRecord> destination) {
+    return recordDao.streamSourceRecords(filter, recordType, sort, offset, limit, tenantId, destination);
+  }
+
+  @Override
+  public Future<Void> streamMarcRecordIds(RecordSearchParameters searchParameters, String tenantId,
+                                          WriteStream<Row> destination) {
+    if (searchParameters.getLeaderSearchExpression() == null && searchParameters.getFieldsSearchExpression() == null) {
+      return Future.failedFuture(
+        new BadRequestException("The 'leaderSearchExpression' and the 'fieldsSearchExpression' are missing"));
+    }
+    try {
+      ParseLeaderResult parseLeaderResult =
+        SearchExpressionParser.parseLeaderSearchExpression(searchParameters.getLeaderSearchExpression());
+      ParseFieldsResult parseFieldsResult =
+        SearchExpressionParser.parseFieldsSearchExpression(searchParameters.getFieldsSearchExpression());
+      return recordDao.streamMarcRecordIds(parseLeaderResult, parseFieldsResult, searchParameters, tenantId,
+        destination);
+    } catch (IllegalArgumentException e) {
+      // the search expressions are not valid
+      return Future.failedFuture(new BadRequestException(e.getMessage(), e));
+    } catch (BadRequestException e) {
+      return Future.failedFuture(e);
+    } catch (JSQLParserException e) {
+      return Future.failedFuture(new RuntimeException("Error parsing expression", e));
+    }
+  }
+
+  @Override
+  public Future<Optional<SourceRecord>> getSourceRecordById(String id, IdType idType, Record.State state,
+                                                            String tenantId) {
+    return recordDao.getSourceRecordByExternalId(id, idType, state, tenantId);
+  }
+
+  @Override
+  public Future<RecordsIdentifiersCollection> getMatchedRecordsIdentifiers(RecordMatchingDto recordMatchingDto,
+                                                                           String tenantId) {
+    CompositeMatchField compositeMatchField = prepareCompositeMatchField(recordMatchingDto);
+    TypeConnection typeConnection = getTypeConnection(recordMatchingDto.getRecordType());
+
+    return recordDao.getMatchedRecordsIdentifiers(compositeMatchField, recordMatchingDto.getReturnTotalRecordsCount(),
+      typeConnection, true, recordMatchingDto.getOffset(), recordMatchingDto.getLimit(), tenantId);
+  }
+
+  @Override
+  public Future<ParsedRecord> updateParsedRecord(Record rec, Map<String, String> okapiHeaders) {
+    return recordDao.updateParsedRecord(rec, okapiHeaders);
+  }
+
+  @Override
+  public Future<ParsedRecordsBatchResponse> updateParsedRecords(RecordCollection recordCollection,
+                                                                Map<String, String> okapiHeaders) {
+    if (recordCollection.getRecords().isEmpty()) {
+      Promise<ParsedRecordsBatchResponse> promise = Promise.promise();
+      promise.complete(new ParsedRecordsBatchResponse().withTotalRecords(0));
+      return promise.future();
+    }
+    return recordDao.updateParsedRecords(recordCollection, okapiHeaders);
+  }
+
+  @Override
+  public Future<StrippedParsedRecordCollection> fetchStrippedParsedRecords(FetchParsedRecordsBatchRequest fetchRequest,
+                                                                           String tenantId) {
+    var ids = fetchRequest.getConditions().getIds();
+    var idType = IdType.valueOf(fetchRequest.getConditions().getIdType());
+    if (ids.isEmpty()) {
+      Promise<StrippedParsedRecordCollection> promise = Promise.promise();
+      promise.complete(new StrippedParsedRecordCollection().withTotalRecords(0));
+      return promise.future();
+    }
+
+    var recordType = toRecordType(fetchRequest.getRecordType().name());
+    var includeDeleted = fetchRequest.getIncludeDeleted();
+    return recordDao.getStrippedParsedRecords(ids, idType, recordType, includeDeleted, tenantId)
+      .onComplete(records -> filterFieldsByDataRange(records, fetchRequest))
+      .onFailure(ex -> {
+        LOG.warn("fetchParsedRecords:: Failed to fetch parsed records. {}", ex.getMessage());
+        throw new BadRequestException(ex.getCause());
+      });
+  }
+
+  @Override
+  public Future<Record> getFormattedRecord(String id, IdType idType, String tenantId) {
+    return recordDao.getRecordByExternalId(id, idType, tenantId)
+      .map(optionalRecord -> formatMarcRecord(optionalRecord.orElseThrow(() ->
+        new NotFoundException(format("Couldn't find record with id type %s and id %s", idType, id)))));
+  }
+
+  @Override
+  public Future<Boolean> updateSuppressFromDiscoveryForRecord(String id, IdType idType, Boolean suppress,
+                                                              String tenantId) {
+    return recordDao.updateSuppressFromDiscoveryForRecord(id, idType, suppress, tenantId);
+  }
+
+  @Override
+  public Future<Boolean> deleteRecordsBySnapshotId(String snapshotId, String tenantId) {
+    return recordDao.deleteRecordsBySnapshotId(snapshotId, tenantId);
+  }
+
+  @Override
+  public Future<Void> deleteRecordsByExternalId(String externalId, Map<String, String> okapiHeaders) {
+    return recordDao.deleteRecordsByExternalId(externalId, okapiHeaders).map(b -> null);
+  }
+
+  @Override
+  public Future<MarcBibCollection> verifyMarcBibRecords(List<String> marcBibIds, String tenantId) {
+    if (marcBibIds.size() > Short.MAX_VALUE) {
+      throw new BadRequestException("The number of IDs should not exceed 32767");
+    }
+    return recordDao.verifyMarcBibRecords(marcBibIds, tenantId);
+  }
+
+  @Override
+  public Future<Void> updateRecordsState(String matchedId, Record.State state, RecordType recordType, String tenantId) {
+    return recordDao.updateRecordsState(matchedId, state, recordType, tenantId);
+  }
+
+  @Override
+  public Future<Void> deleteRecordById(String id, IdType idType, Map<String, String> okapiHeaders) {
+    var tenantId = okapiHeaders.get(XOkapiHeaders.TENANT);
+    return recordDao.getRecordByExternalId(id, idType, tenantId)
+      .map(recordOptional -> recordOptional.orElseThrow(
+        () -> new NotFoundException(format(NOT_FOUND_MESSAGE, Record.class.getSimpleName(), id))))
+      .map(rec -> {
+        update005field(rec);
+        rec.withState(Record.State.DELETED);
+        rec.setAdditionalInfo(rec.getAdditionalInfo().withSuppressDiscovery(true));
+        ParsedRecordDaoUtil.updateLeaderStatus(rec.getParsedRecord(), DELETED_LEADER_RECORD_STATUS);
+        return rec;
+      })
+      .compose(rec -> updateRecord(rec, okapiHeaders)).map(r -> null);
+  }
+
+  @Override
+  public Future<Void> unDeleteRecordById(String id, IdType idType, Map<String, String> okapiHeaders) {
+    var tenantId = okapiHeaders.get(XOkapiHeaders.TENANT);
+    return recordDao.getRecordByExternalId(id, idType, tenantId)
+      .map(recordOptional -> recordOptional.orElseThrow(
+        () -> new NotFoundException(format(NOT_FOUND_MESSAGE, Record.class.getSimpleName(), id))))
+      .map(foundRecord -> {
+        update005field(foundRecord);
+        foundRecord.withState(Record.State.ACTUAL);
+        ParsedRecordDaoUtil.updateLeaderStatus(foundRecord.getParsedRecord(), CORRECTED_LEADER_RECORD_STATUS);
+        return foundRecord;
+      })
+      .compose(foundRecord -> updateRecord(foundRecord, okapiHeaders)).map(r -> null);
+  }
+
+  private Future<RecordsBatchResponse> retrySave(List<String> externalIds, RecordType recordType,
+                                                 RecordsModifierOperator recordsModifier,
+                                                 Map<String, String> okapiHeaders,
+                                                 AtomicInteger retryCount, int maxRetryCount) {
+    return recordDao.saveRecordsByExternalIds(externalIds, recordType, recordsModifier, this::setMatchedIds,
+        okapiHeaders)
+      .recover(error -> {
+        if (error instanceof DuplicateEventException && retryCount.getAndIncrement() < maxRetryCount) {
+          LOG.error("saveRecordsByExternalIds:: Retry attempt {} for externalIds: {}", retryCount.get(), externalIds);
+          return retrySave(externalIds, recordType, recordsModifier, okapiHeaders, retryCount, maxRetryCount);
+        } else {
+          return Future.failedFuture(error);
+        }
+      });
+  }
+
+  /**
+   * Checks whether the incoming record is a duplicate of a record that the same job has already processed.
+   * The current generation of the record having been produced by the same job (snapshot) means the job has
+   * already updated this record.
+   *
+   * @param existingRecord current generation of the record to update
+   * @param incomingRecord incoming record carrying the next generation
+   * @return true if the incoming record should be rejected as a duplicate
+   */
+  private static boolean isDuplicateWithinSameJob(Record existingRecord, Record incomingRecord) {
+    return Objects.equals(existingRecord.getSnapshotId(), incomingRecord.getSnapshotId())
+           && !Objects.equals(existingRecord.getId(), incomingRecord.getId());
   }
 
   private Future<SourceRecordCollection> ensureSharedRecords(SourceRecordCollection localTenantRecords,
@@ -384,117 +504,19 @@ public class RecordServiceImpl implements RecordService {
     return getExternalId(sourceRecord.getExternalIdsHolder(), recordType);
   }
 
-  @Override
-  public Future<Optional<SourceRecord>> getSourceRecordById(String id, IdType idType, RecordState state, String tenantId) {
-    return recordDao.getSourceRecordByExternalId(id, idType, state, tenantId);
-  }
-
-  @Override
-  public Future<ParsedRecord> updateParsedRecord(Record rec, Map<String, String> okapiHeaders) {
-    return recordDao.updateParsedRecord(rec, okapiHeaders);
-  }
-
-  @Override
-  public Future<ParsedRecordsBatchResponse> updateParsedRecords(RecordCollection recordCollection, Map<String, String> okapiHeaders) {
-    if (recordCollection.getRecords().isEmpty()) {
-      Promise<ParsedRecordsBatchResponse> promise = Promise.promise();
-      promise.complete(new ParsedRecordsBatchResponse().withTotalRecords(0));
-      return promise.future();
+  /**
+   * Sets the matched ids of records one after another with the query executor of the transaction that saves them.
+   * A record whose matched id must be looked up is looked up on the connection of that transaction: taking another
+   * connection of the pool while the transaction holds one could wait for a connection that never gets free.
+   */
+  private Future<RecordCollection> setMatchedIds(QueryExecutor txQe, RecordCollection recordCollection) {
+    Future<Record> matchedIdsSet = Future.succeededFuture();
+    for (var sourceRecord : recordCollection.getRecords()) {
+      matchedIdsSet = matchedIdsSet.compose(previous -> setMatchedIdForRecord(txQe, sourceRecord));
     }
-    return recordDao.updateParsedRecords(recordCollection, okapiHeaders);
-  }
-
-  @Override
-  public Future<StrippedParsedRecordCollection> fetchStrippedParsedRecords(FetchParsedRecordsBatchRequest fetchRequest, String tenantId) {
-    var ids = fetchRequest.getConditions().getIds();
-    var idType = IdType.valueOf(fetchRequest.getConditions().getIdType());
-    if (ids.isEmpty()) {
-      Promise<StrippedParsedRecordCollection> promise = Promise.promise();
-      promise.complete(new StrippedParsedRecordCollection().withTotalRecords(0));
-      return promise.future();
-    }
-
-    var recordType = toRecordType(fetchRequest.getRecordType().name());
-    var includeDeleted = fetchRequest.getIncludeDeleted();
-    return recordDao.getStrippedParsedRecords(ids, idType, recordType, includeDeleted, tenantId)
-      .onComplete(records -> filterFieldsByDataRange(records, fetchRequest))
-      .onFailure(ex -> {
-        LOG.warn("fetchParsedRecords:: Failed to fetch parsed records. {}", ex.getMessage());
-        throw new BadRequestException(ex.getCause());
-      });
-  }
-
-  @Override
-  public Future<Record> getFormattedRecord(String id, IdType idType, String tenantId) {
-    return recordDao.getRecordByExternalId(id, idType, tenantId)
-      .map(optionalRecord -> formatMarcRecord(optionalRecord.orElseThrow(() ->
-        new NotFoundException(format("Couldn't find record with id type %s and id %s", idType, id)))));
-  }
-
-  @Override
-  public Future<Boolean> updateSuppressFromDiscoveryForRecord(String id, IdType idType, Boolean suppress, String tenantId) {
-    return recordDao.updateSuppressFromDiscoveryForRecord(id, idType, suppress, tenantId);
-  }
-
-  @Override
-  public Future<Boolean> deleteRecordsBySnapshotId(String snapshotId, String tenantId) {
-    return recordDao.deleteRecordsBySnapshotId(snapshotId, tenantId);
-  }
-
-  @Override
-  public Future<Void> deleteRecordsByExternalId(String externalId, Map<String, String> okapiHeaders) {
-    return recordDao.deleteRecordsByExternalId(externalId, okapiHeaders).map(b -> null);
-  }
-
-  @Override
-  public Future<MarcBibCollection> verifyMarcBibRecords(List<String> marcBibIds, String tenantId) {
-    if (marcBibIds.size() > Short.MAX_VALUE) {
-      throw new BadRequestException("The number of IDs should not exceed 32767");
-    }
-    return recordDao.verifyMarcBibRecords(marcBibIds, tenantId);
-  }
-
-  @Override
-  public Future<Void> updateRecordsState(String matchedId, RecordState state, RecordType recordType, String tenantId) {
-    return recordDao.updateRecordsState(matchedId, state, recordType, tenantId);
-  }
-
-  @Override
-  public Future<RecordsIdentifiersCollection> getMatchedRecordsIdentifiers(RecordMatchingDto recordMatchingDto, String tenantId) {
-    CompositeMatchField compositeMatchField = prepareCompositeMatchField(recordMatchingDto);
-    TypeConnection typeConnection = getTypeConnection(recordMatchingDto.getRecordType());
-
-    return recordDao.getMatchedRecordsIdentifiers(compositeMatchField, recordMatchingDto.getReturnTotalRecordsCount(),
-      typeConnection, true, recordMatchingDto.getOffset(), recordMatchingDto.getLimit(), tenantId);
-  }
-
-  @Override
-  public Future<Void> deleteRecordById(String id, IdType idType, Map<String, String> okapiHeaders) {
-    var tenantId = okapiHeaders.get(XOkapiHeaders.TENANT);
-    return recordDao.getRecordByExternalId(id, idType, tenantId)
-      .map(recordOptional -> recordOptional.orElseThrow(() -> new NotFoundException(format(NOT_FOUND_MESSAGE, Record.class.getSimpleName(), id))))
-      .map(rec -> {
-        update005field(rec);
-        rec.withState(Record.State.DELETED);
-        rec.setAdditionalInfo(rec.getAdditionalInfo().withSuppressDiscovery(true));
-        ParsedRecordDaoUtil.updateLeaderStatus(rec.getParsedRecord(), DELETED_LEADER_RECORD_STATUS);
-        return rec;
-      })
-      .compose(rec -> updateRecord(rec, okapiHeaders)).map(r -> null);
-  }
-
-  @Override
-  public Future<Void> unDeleteRecordById(String id, IdType idType, Map<String, String> okapiHeaders) {
-    var tenantId = okapiHeaders.get(XOkapiHeaders.TENANT);
-    return recordDao.getRecordByExternalId(id, idType, tenantId)
-      .map(recordOptional -> recordOptional.orElseThrow(() -> new NotFoundException(format(NOT_FOUND_MESSAGE, Record.class.getSimpleName(), id))))
-      .map(foundRecord -> {
-        update005field(foundRecord);
-        foundRecord.withState(Record.State.ACTUAL);
-        ParsedRecordDaoUtil.updateLeaderStatus(foundRecord.getParsedRecord(), CORRECTED_LEADER_RECORD_STATUS);
-        return foundRecord;
-      })
-      .compose(foundRecord -> updateRecord(foundRecord, okapiHeaders)).map(r -> null);
+    return matchedIdsSet
+      .onFailure(e -> LOG.warn("setMatchedIds:: Failed to set record matched id: {}", e.getMessage()))
+      .map(recordCollection);
   }
 
   private Future<Record> setMatchedIdForRecord(Record rec, String tenantId) {
@@ -531,21 +553,24 @@ public class RecordServiceImpl implements RecordService {
     String marcField999s = getFieldFromMarcRecord(rec, TAG_999, INDICATOR, INDICATOR, SUBFIELD_S);
     if (marcField999s != null) {
       // Set matched id from 999$s marc field
-      LOG.debug("setMatchedIdForRecord:: Set matchedId: {} from 999$s field for record with id: {}", marcField999s, rec.getId());
+      LOG.debug("setMatchedIdForRecord:: Set matchedId: {} from 999$s field for record with id: {}", marcField999s,
+        rec.getId());
       return Optional.of(rec.withMatchedId(marcField999s));
     }
     return Optional.empty();
   }
 
-  private void setMatchedIdFromExistingSourceRecord(QueryExecutor queryExecutor, Record rec, Promise<Record> promise, String externalId, IdType idType) {
-    recordDao.getSourceRecordByExternalId(queryExecutor, externalId, idType, RecordState.ACTUAL)
+  private void setMatchedIdFromExistingSourceRecord(QueryExecutor queryExecutor, Record rec, Promise<Record> promise,
+                                                    String externalId, IdType idType) {
+    recordDao.getSourceRecordByExternalId(queryExecutor, externalId, idType, Record.State.ACTUAL)
       .onComplete(ar -> {
         if (ar.succeeded()) {
           Optional<SourceRecord> sourceRecord = ar.result();
           if (sourceRecord.isPresent()) {
             // Set matched id from existing source record
             String sourceRecordId = sourceRecord.get().getRecordId();
-            LOG.debug("setMatchedIdFromExistingSourceRecord:: Set matchedId: {} from source record for record with id: {}",
+            LOG.debug(
+              "setMatchedIdFromExistingSourceRecord:: Set matchedId: {} from source record for record with id: {}",
               sourceRecordId, rec.getId());
             promise.complete(rec.withMatchedId(sourceRecordId));
           } else {
@@ -554,7 +579,8 @@ public class RecordServiceImpl implements RecordService {
             promise.complete(rec.withMatchedId(rec.getId()));
           }
         } else {
-          LOG.warn("setMatchedIdFromExistingSourceRecord:: Error while retrieving source record recordId={}", rec.getId());
+          LOG.warn("setMatchedIdFromExistingSourceRecord:: Error while retrieving source record recordId={}",
+            rec.getId());
           promise.fail(ar.cause());
         }
       });
@@ -580,7 +606,7 @@ public class RecordServiceImpl implements RecordService {
     return recordDao.getRecordByMatchedId(rec.getMatchedId(), tenantId)
       .transform(ar -> {
         if (ar.succeeded() && ar.result().isPresent()
-          && !Objects.equals(ar.result().get().getSnapshotId(), rec.getSnapshotId())) {
+            && !Objects.equals(ar.result().get().getSnapshotId(), rec.getSnapshotId())) {
           var exception = new RecordOptimisticLockingException(rec.getMatchedId(), ar.result().get().getSnapshotId(),
             rec.getSnapshotId(), rec.getGeneration());
           LOG.warn("mapGenerationConflictIfNeeded:: {}", exception.getMessage());
@@ -631,8 +657,8 @@ public class RecordServiceImpl implements RecordService {
     int intField = Integer.parseInt(field);
 
     for (var range : data) {
-      if (intField >= Integer.parseInt(range.getFrom()) &&
-        intField <= Integer.parseInt(range.getTo())) {
+      if (intField >= Integer.parseInt(range.getFrom())
+          && intField <= Integer.parseInt(range.getTo())) {
         return true;
       }
     }

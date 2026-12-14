@@ -51,7 +51,7 @@ import org.folio.rest.jaxrs.model.TenantJob;
 import org.folio.rest.tools.utils.Envs;
 import org.folio.rest.tools.utils.ModuleName;
 import org.folio.services.util.AdditionalFieldsUtil;
-import org.jooq.impl.DSL;
+import org.folio.dao.sql.Sql;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -222,7 +222,7 @@ public abstract class AbstractLBServiceTest {
   private static void cleanUpExistingData(CompletableFuture<Void> setup) {
     SnapshotDaoUtil.deleteAll(postgresClientFactory.getQueryExecutor(TENANT_ID))
       .compose(v -> postgresClientFactory.getQueryExecutor(TENANT_ID)
-        .execute(dsl -> dsl.deleteFrom(DSL.table("old_records_tracking"))))
+        .execute(Sql.of("DELETE FROM old_records_tracking")))
       .onComplete(ar -> {
         if (ar.failed()) {
           setup.completeExceptionally(ar.cause());

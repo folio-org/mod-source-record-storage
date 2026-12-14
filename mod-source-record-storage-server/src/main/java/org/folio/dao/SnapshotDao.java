@@ -1,12 +1,9 @@
 package org.folio.dao;
 
-import java.util.Collection;
 import java.util.Optional;
 
 import org.folio.rest.jaxrs.model.Snapshot;
 import org.folio.rest.jaxrs.model.SnapshotCollection;
-import org.jooq.Condition;
-import org.jooq.OrderField;
 
 import io.vertx.core.Future;
 
@@ -16,16 +13,16 @@ import io.vertx.core.Future;
 public interface SnapshotDao {
 
   /**
-   * Searches for {@link Snapshot} by {@link Condition} and ordered by collection of {@link OrderField} with offset and limit
+   * Searches for {@link Snapshot} by {@link SnapshotFilter} and {@link SnapshotSort} with offset and limit
    * 
-   * @param condition   query where condition
-   * @param orderFields fields to order by
+   * @param filter      filter of the snapshots to search for
+   * @param sort        sort order
    * @param offset      starting index in a list of results
    * @param limit       limit of records for pagination
    * @param tenantId    tenant id
    * @return future with {@link SnapshotCollection}
    */
-  Future<SnapshotCollection> getSnapshots(Condition condition, Collection<OrderField<?>> orderFields,
+  Future<SnapshotCollection> getSnapshots(SnapshotFilter filter, SnapshotSort sort,
       int offset, int limit, String tenantId);
 
   /**

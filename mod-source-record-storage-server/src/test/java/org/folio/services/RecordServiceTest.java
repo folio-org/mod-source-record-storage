@@ -27,6 +27,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.vertx.core.CompositeFuture;
 import io.vertx.core.Future;
+import io.vertx.core.Vertx;
 import io.vertx.core.json.Json;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
@@ -36,6 +37,7 @@ import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.Date;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -57,6 +59,7 @@ import org.folio.dao.util.MarcUtil;
 import org.folio.dao.util.ParsedRecordDaoUtil;
 import org.folio.dao.util.RecordDaoUtil;
 import org.folio.dao.util.RecordType;
+import org.folio.dao.PostgresClientFactoryTestSupport;
 import org.folio.dao.util.SnapshotDaoUtil;
 import org.folio.dbschema.ObjectMapperTool;
 import org.folio.kafka.exception.DuplicateEventException;
@@ -78,11 +81,13 @@ import org.folio.rest.jaxrs.model.SourceRecord;
 import org.folio.rest.jaxrs.model.StrippedParsedRecord;
 import org.folio.services.caches.ConsortiumConfigurationCache;
 import org.folio.services.domainevent.RecordDomainEventPublisher;
+import org.folio.services.entities.RecordsModifierOperator;
 import org.folio.services.exceptions.DuplicateRecordException;
 import org.folio.services.exceptions.RecordOptimisticLockingException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -1102,6 +1107,59 @@ public class RecordServiceTest extends AbstractLBServiceTest {
         testContext.completeNow();
       });
     });
+  }
+
+  @Test
+  @Timeout(value = 20, unit = TimeUnit.SECONDS)
+  @DisplayName("should look up the matched id of a record saved by external id on the connection of its transaction")
+  void shouldSaveRecordsByExternalIds_whenMatchedIdIsLookedUpAndPoolHasOneConnection(Vertx vertx,
+                                                                                   VertxTestContext testContext) {
+    // arrange
+    // with one connection, a lookup on another connection would wait for the transaction's connection to get free
+    var singleConnectionFactory = PostgresClientFactoryTestSupport.withMaxPoolSize(vertx, 1);
+    var service = new RecordServiceImpl(new RecordDaoImpl(singleConnectionFactory, recordDomainEventPublisher),
+      consortiumConfigurationCache);
+    var okapiHeaders = Map.of(XOkapiHeaders.TENANT, TENANT_ID);
+    var instanceId = UUID.randomUUID().toString();
+    var existingRecord = new Record()
+      .withId(UUID.randomUUID().toString())
+      .withSnapshotId(TestMocks.getMarcBibRecord().getSnapshotId())
+      .withRecordType(Record.RecordType.MARC_BIB)
+      .withState(State.ACTUAL)
+      .withRawRecord(rawRecord)
+      .withParsedRecord(marcRecord)
+      .withExternalIdsHolder(new ExternalIdsHolder().withInstanceId(instanceId).withInstanceHrid(HR_ID));
+    var updateSnapshot = new Snapshot()
+      .withJobExecutionId(UUID.randomUUID().toString())
+      .withProcessingStartedDate(new Date())
+      .withStatus(Snapshot.Status.COMMITTED);
+    // content without 999 ff $s, so the matched id of the modified record must be looked up in the database
+    var contentWithoutMatchedId = TestUtil.readFileFromPath(PARSED_MARC_RECORD_CONTENT_SAMPLE_PATH);
+    RecordsModifierOperator modifier = collection -> {
+      collection.getRecords().forEach(modified -> {
+        var newRecordId = UUID.randomUUID().toString();
+        modified.withId(newRecordId).withSnapshotId(updateSnapshot.getJobExecutionId());
+        modified.getRawRecord().setId(newRecordId);
+        modified.setParsedRecord(new ParsedRecord().withId(newRecordId).withContent(contentWithoutMatchedId));
+      });
+      return collection;
+    };
+
+    // act
+    var saved = recordService.saveRecord(existingRecord, okapiHeaders)
+      .compose(v -> SnapshotDaoUtil.save(postgresClientFactory.getQueryExecutor(TENANT_ID), updateSnapshot))
+      .compose(v -> service.saveRecordsByExternalIds(List.of(instanceId), RecordType.MARC_BIB, modifier, okapiHeaders, 0))
+      .eventually(singleConnectionFactory::closeAll);
+
+    // assert
+    saved.onComplete(testContext.succeeding(response -> testContext.verify(() -> {
+      assertThat(response.getRecords()).singleElement().satisfies(savedRecord -> {
+        assertThat(savedRecord.getMatchedId()).isEqualTo(existingRecord.getId());
+        assertThat(getFieldFromMarcRecord(savedRecord, TAG_999, INDICATOR, INDICATOR, SUBFIELD_S))
+          .isEqualTo(existingRecord.getId());
+      });
+      testContext.completeNow();
+    })));
   }
 
   @Test

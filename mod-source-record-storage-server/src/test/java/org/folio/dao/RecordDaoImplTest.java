@@ -31,6 +31,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import org.folio.TestMocks;
 import org.folio.TestUtil;
@@ -40,6 +41,7 @@ import org.folio.dao.util.MatchField;
 import org.folio.dao.util.RecordType;
 import org.folio.dao.util.SnapshotDaoUtil;
 import org.folio.dao.util.executor.PgPoolQueryExecutor;
+import org.folio.dao.util.executor.QueryExecutor;
 import org.folio.okapi.common.XOkapiHeaders;
 import org.folio.processing.value.MissingValue;
 import org.folio.processing.value.StringValue;
@@ -66,6 +68,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
 public class RecordDaoImplTest extends AbstractLBServiceTest {
+
+  private static final BiFunction<QueryExecutor, RecordCollection, Future<RecordCollection>> NO_PROCESSING =
+    (txQE, records) -> Future.succeededFuture(records);
 
   @Mock
   private RecordDomainEventPublisher recordDomainEventPublisher;
@@ -390,7 +395,7 @@ public class RecordDaoImplTest extends AbstractLBServiceTest {
         clearInvocations(recordDomainEventPublisher);
         return SnapshotDaoUtil.save(postgresClientFactory.getQueryExecutor(TENANT_ID), updateSnapshot);
       })
-      .compose(v -> recordDao.saveRecordsByExternalIds(List.of(seedExternalId), RecordType.MARC_BIB, modifier, okapiHeaders));
+      .compose(v -> recordDao.saveRecordsByExternalIds(List.of(seedExternalId), RecordType.MARC_BIB, modifier, NO_PROCESSING, okapiHeaders));
 
     future.onComplete(testContext.succeeding(result -> testContext.verify(() -> {
       assertEquals(1, result.getTotalRecords());
@@ -427,7 +432,7 @@ public class RecordDaoImplTest extends AbstractLBServiceTest {
 
     vertx.runOnContext(v -> {
       Future<RecordsBatchResponse> future = recordDao.saveRecordsByExternalIds(
-        List.of(unknownExternalId), RecordType.MARC_BIB, modifier, okapiHeaders);
+        List.of(unknownExternalId), RecordType.MARC_BIB, modifier, NO_PROCESSING, okapiHeaders);
 
       future.onComplete(testContext.succeeding(result -> testContext.verify(() -> {
         assertEquals(0, result.getTotalRecords());
@@ -446,7 +451,7 @@ public class RecordDaoImplTest extends AbstractLBServiceTest {
     String deletedExternalId = deletedRecord.getExternalIdsHolder().getInstanceId();
     vertx.runOnContext(v -> {
       Future<RecordsBatchResponse> future = recordDao.saveRecordsByExternalIds(
-        List.of(deletedExternalId), RecordType.MARC_BIB, modifier, okapiHeaders);
+        List.of(deletedExternalId), RecordType.MARC_BIB, modifier, NO_PROCESSING, okapiHeaders);
 
       future.onComplete(testContext.succeeding(result -> testContext.verify(() -> {
         assertEquals(0, result.getTotalRecords());
